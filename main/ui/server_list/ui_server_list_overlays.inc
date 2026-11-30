@@ -71,6 +71,11 @@ static void close_info_overlay(void)
 {
     s_net_info_generation++;
     s_net_info_public_ipv4_label = NULL;
+    s_wg_info_body = NULL;
+    s_wg_info_ready = false;
+    s_wg_info_mask = 0;
+    memset(s_wg_slot_title, 0, sizeof(s_wg_slot_title));
+    memset(s_wg_slot_detail, 0, sizeof(s_wg_slot_detail));
     if (s_info_overlay) {
         lv_obj_del(s_info_overlay);
         s_info_overlay = NULL;
@@ -754,43 +759,219 @@ static lv_obj_t *create_wg_info_line(lv_obj_t *parent, const char *text)
     return label;
 }
 
+static const char *wg_slot_state_text(const wg_status_t *status, bool active, lv_color_t *color)
+{
+    if (!active || !status) {
+        *color = THEME_TEXT_SECONDARY;
+        return "未连接";
+    }
+    if (status->state == WG_STATE_UP && status->peer_up) {
+        *color = THEME_SUCCESS_LIGHT;
+        return "已连接";
+    }
+    if (status->state == WG_STATE_UP) {
+        *color = THEME_WARNING_LIGHT;
+        return "未握手";
+    }
+    if (status->state == WG_STATE_CONNECTING || status->state == WG_STATE_WAITING_TIME) {
+        *color = THEME_WARNING_LIGHT;
+        return "连接中";
+    }
+    if (status->state == WG_STATE_FAILED) {
+        *color = THEME_DANGER_LIGHT;
+        return "失败";
+    }
+    *color = THEME_TEXT_SECONDARY;
+    return "未连接";
+}
+
+static uint8_t wg_configured_mask(void)
+{
+    uint8_t mask = 0;
+
+    for (int slot = 0; slot < WG_SLOT_COUNT && slot < 8; slot++) {
+        if (wireguard_manager_slot_configured(slot)) {
+            mask |= (uint8_t)(1U << slot);
+        }
+    }
+    return mask;
+}
+
+static void wg_fill_slot_text(int slot, const wg_status_t *status, bool active)
+{
+    wg_profile_t profile;
+    lv_color_t color = THEME_TEXT_SECONDARY;
+    const char *state_text;
+    const char *local_ip;
+    const char *peer_ip;
+    const char *endpoint;
+    char title[32];
+    char detail[320];
+    char heartbeat[160];
+    unsigned port;
+
+    if (!s_wg_slot_title[slot] || !s_wg_slot_detail[slot]) {
+        return;
+    }
+    memset(&profile, 0, sizeof(profile));
+    if (wireguard_manager_get_slot(slot, &profile) != ESP_OK) {
+        profile.local_ip[0] = '\0';
+    }
+    state_text = wg_slot_state_text(status, active, &color);
+    local_ip = profile.local_ip;
+    peer_ip = profile.peer_ip;
+    endpoint = profile.endpoint;
+    port = profile.port;
+    if (active && status) {
+        if (status->local_ip[0]) {
+            local_ip = status->local_ip;
+        }
+        if (status->peer_ip[0]) {
+            peer_ip = status->peer_ip;
+        }
+        if (status->endpoint[0]) {
+            endpoint = status->endpoint;
+            port = status->port;
+        }
+    }
+    snprintf(title, sizeof(title), "wg%d    %s", slot, state_text);
+    heartbeat[0] = '\0';
+    if (active) {
+        wireguard_manager_format_heartbeat(status, heartbeat, sizeof(heartbeat));
+    }
+    if (heartbeat[0]) {
+        snprintf(detail, sizeof(detail), "本机 %s\n对端 %s\n端点 %s:%u\n%s",
+                 local_ip && local_ip[0] ? local_ip : "-",
+                 peer_ip && peer_ip[0] ? peer_ip : "-",
+                 endpoint && endpoint[0] ? endpoint : "-",
+                 port,
+                 heartbeat);
+    } else {
+        snprintf(detail, sizeof(detail), "本机 %s\n对端 %s\n端点 %s:%u",
+                 local_ip && local_ip[0] ? local_ip : "-",
+                 peer_ip && peer_ip[0] ? peer_ip : "-",
+                 endpoint && endpoint[0] ? endpoint : "-",
+                 port);
+    }
+    lv_label_set_text(s_wg_slot_title[slot], title);
+    lv_obj_set_style_text_color(s_wg_slot_title[slot], color, 0);
+    lv_label_set_text(s_wg_slot_detail[slot], detail);
+    mbedtls_platform_zeroize(&profile, sizeof(profile));
+}
+
+static void wg_rebuild_info_rows(uint8_t mask)
+{
+    if (!s_wg_info_body) {
+        return;
+    }
+    lv_obj_clean(s_wg_info_body);
+    memset(s_wg_slot_title, 0, sizeof(s_wg_slot_title));
+    memset(s_wg_slot_detail, 0, sizeof(s_wg_slot_detail));
+    s_wg_info_mask = mask;
+    s_wg_info_ready = true;
+    if (mask == 0) {
+        create_wg_info_line(s_wg_info_body, "没有已配置的 WireGuard");
+        return;
+    }
+    for (int slot = 0; slot < WG_SLOT_COUNT && slot < 8; slot++) {
+        lv_obj_t *card;
+        lv_obj_t *title;
+        lv_obj_t *detail;
+
+        if ((mask & (uint8_t)(1U << slot)) == 0) {
+            continue;
+        }
+        card = lv_obj_create(s_wg_info_body);
+        lv_obj_set_width(card, LV_PCT(100));
+        lv_obj_set_height(card, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_color(card, THEME_BG_CARD, 0);
+        lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(card, THEME_BORDER_SECONDARY, 0);
+        lv_obj_set_style_border_width(card, 1, 0);
+        lv_obj_set_style_radius(card, 10, 0);
+        lv_obj_set_style_pad_all(card, 10, 0);
+        lv_obj_set_style_pad_row(card, 4, 0);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        title = lv_label_create(card);
+        lv_obj_set_width(title, LV_PCT(100));
+        lv_obj_set_style_text_font(title, &APP_FONT, 0);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+        detail = lv_label_create(card);
+        lv_obj_set_width(detail, LV_PCT(100));
+        lv_label_set_long_mode(detail, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_font(detail, &APP_FONT, 0);
+        lv_obj_set_style_text_color(detail, THEME_TEXT_SECONDARY, 0);
+        s_wg_slot_title[slot] = title;
+        s_wg_slot_detail[slot] = detail;
+    }
+}
+
 static void update_wg_info_dialog(void)
 {
     wg_status_t status;
-    char local_line[64];
-    char peer_line[64];
-    char heartbeat[160];
+    uint8_t mask;
 
-    if (!s_wg_local_label && !s_wg_peer_label && !s_wg_heartbeat_label) {
+    if (!s_wg_info_body) {
+        return;
+    }
+    mask = wg_configured_mask();
+    if (!s_wg_info_ready || mask != s_wg_info_mask) {
+        wg_rebuild_info_rows(mask);
+    }
+    if (mask == 0) {
         return;
     }
     wireguard_manager_get_status(&status);
-    snprintf(local_line, sizeof(local_line), "本机 IP    %s",
-             status.local_ip[0] ? status.local_ip : "-");
-    snprintf(peer_line, sizeof(peer_line), "对端 IP    %s",
-             status.peer_ip[0] ? status.peer_ip : "-");
-    wireguard_manager_format_heartbeat(&status, heartbeat, sizeof(heartbeat));
-    if (s_wg_local_label) {
-        lv_label_set_text(s_wg_local_label, local_line);
-    }
-    if (s_wg_peer_label) {
-        lv_label_set_text(s_wg_peer_label, peer_line);
-    }
-    if (s_wg_heartbeat_label) {
-        lv_label_set_text(s_wg_heartbeat_label, heartbeat);
+    for (int slot = 0; slot < WG_SLOT_COUNT && slot < 8; slot++) {
+        if ((mask & (uint8_t)(1U << slot)) == 0) {
+            continue;
+        }
+        wg_fill_slot_text(slot, &status, status.slot == slot);
     }
 }
 
 static void show_wg_info_dialog(void)
 {
-    lv_obj_t *body = show_net_info_dialog_base("WireGuard", NET_INFO_IPV6_PANEL_W, 4);
+    lv_obj_t *panel;
+    lv_obj_t *title_label;
+    lv_obj_t *body;
+    lv_obj_t *btn;
 
-    s_wg_local_label = create_wg_info_line(body, "本机 IP    -");
-    lv_obj_null_on_delete(&s_wg_local_label);
-    s_wg_peer_label = create_wg_info_line(body, "对端 IP    -");
-    lv_obj_null_on_delete(&s_wg_peer_label);
-    s_wg_heartbeat_label = create_wg_info_line(body, "-");
-    lv_obj_null_on_delete(&s_wg_heartbeat_label);
+    close_info_overlay();
+    s_info_overlay = create_modal_overlay(on_info_overlay_click);
+    lv_obj_null_on_delete(&s_info_overlay);
+
+    panel = create_modal_panel(s_info_overlay, NET_INFO_IPV6_PANEL_W, NET_INFO_PANEL_MAX_H);
+    lv_obj_set_style_pad_all(panel, 18, 0);
+    lv_obj_set_style_pad_row(panel, 14, 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    title_label = lv_label_create(panel);
+    lv_label_set_text(title_label, TRS("WireGuard"));
+    lv_obj_set_style_text_font(title_label, &APP_FONT, 0);
+    lv_obj_set_style_text_color(title_label, THEME_TEXT_PRIMARY, 0);
+
+    body = lv_obj_create(panel);
+    lv_obj_set_width(body, LV_PCT(100));
+    lv_obj_set_height(body, 360);
+    lv_obj_set_style_min_height(body, 0, 0);
+    lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(body, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_shadow_width(body, 0, 0);
+    lv_obj_set_style_radius(body, 0, 0);
+    lv_obj_set_style_pad_all(body, 4, 0);
+    lv_obj_set_style_pad_row(body, 8, 0);
+    lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_scroll_dir(body, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
+    s_wg_info_body = body;
+
+    btn = create_button(panel, "确定", &s_style_primary_btn, &s_style_primary_btn_pressed);
+    lv_obj_set_size(btn, 160, 52);
+    lv_obj_add_event_cb(btn, on_info_close, LV_EVENT_CLICKED, NULL);
     update_wg_info_dialog();
 }
 

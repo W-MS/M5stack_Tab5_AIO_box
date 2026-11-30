@@ -20,6 +20,7 @@
 #include "storage/server_config.h"
 #include "storage/tf_card.h"
 #include "ai/ai_chat.h"
+#include "ai/ai_markdown.h"
 #include "wifi_manager.h"
 #include "wireguard_manager.h"
 #include "esp_http_client.h"
@@ -138,9 +139,11 @@ static lv_obj_t *s_ipv6_chip = NULL;
 static lv_obj_t *s_ipv6_label = NULL;
 static lv_obj_t *s_wg_ip_chip = NULL;
 static lv_obj_t *s_wg_ip_label = NULL;
-static lv_obj_t *s_wg_local_label = NULL;
-static lv_obj_t *s_wg_peer_label = NULL;
-static lv_obj_t *s_wg_heartbeat_label = NULL;
+static lv_obj_t *s_wg_info_body = NULL;
+static lv_obj_t *s_wg_slot_title[WG_SLOT_COUNT];
+static lv_obj_t *s_wg_slot_detail[WG_SLOT_COUNT];
+static uint8_t s_wg_info_mask = 0;
+static bool s_wg_info_ready = false;
 static lv_obj_t *s_power_chip = NULL;
 static lv_obj_t *s_power_hotzone = NULL;
 static lv_obj_t *s_power_body = NULL;

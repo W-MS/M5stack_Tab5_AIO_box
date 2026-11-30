@@ -125,8 +125,8 @@ static void ai_fit_panel_above_keyboard(lv_obj_t *kb, bool show_cand)
     cand_h = show_cand ? 52 : 0;
     top = lv_obj_get_y(s_ai_panel);
     panel_h = screen_h - top - TOPBAR_HEIGHT - kb_h - cand_h - 8;
-    if (panel_h < 180) {
-        panel_h = 180;
+    if (panel_h < 220) {
+        panel_h = 220;
     }
     lv_obj_set_height(s_ai_panel, panel_h);
 }
@@ -223,6 +223,223 @@ static void on_ai_ime_toggle(lv_event_t *event)
     ai_set_ime_enabled(!ai_ime_is_enabled());
 }
 
+static void ai_style_wrapped(lv_obj_t *label, lv_color_t color)
+{
+    lv_obj_set_width(label, LV_PCT(100));
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(label, &APP_FONT, 0);
+    lv_obj_set_style_text_color(label, color, 0);
+}
+
+static lv_obj_t *ai_message_box(void)
+{
+    lv_obj_t *box = lv_obj_create(s_ai_log);
+
+    lv_obj_set_width(box, LV_PCT(100));
+    lv_obj_set_height(box, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(box, 0, 0);
+    lv_obj_set_style_radius(box, 0, 0);
+    lv_obj_set_style_pad_all(box, 0, 0);
+    lv_obj_set_style_pad_row(box, 6, 0);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    return box;
+}
+
+static void ai_add_paragraph(lv_obj_t *parent, const char *text, lv_color_t color)
+{
+    lv_obj_t *label = lv_label_create(parent);
+
+    lv_label_set_text(label, text);
+    ai_style_wrapped(label, color);
+}
+
+static void ai_add_heading(lv_obj_t *parent, int level, const char *text)
+{
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_t *label;
+    lv_color_t color = THEME_TEXT_PRIMARY;
+    int bar = 4;
+
+    if (level == 2) {
+        color = THEME_PRIMARY_LIGHT;
+        bar = 3;
+    } else if (level >= 3) {
+        color = THEME_ACCENT_CYAN;
+        bar = 2;
+    }
+    lv_obj_set_width(box, LV_PCT(100));
+    lv_obj_set_height(box, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(box, 0, 0);
+    lv_obj_set_style_border_side(box, LV_BORDER_SIDE_LEFT, 0);
+    lv_obj_set_style_border_width(box, bar, 0);
+    lv_obj_set_style_border_color(box, color, 0);
+    lv_obj_set_style_border_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_left(box, 10, 0);
+    lv_obj_set_style_pad_right(box, 0, 0);
+    lv_obj_set_style_pad_top(box, level == 1 ? 4 : 2, 0);
+    lv_obj_set_style_pad_bottom(box, 2, 0);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    label = lv_label_create(box);
+    lv_label_set_text(label, text);
+    ai_style_wrapped(label, color);
+}
+
+static void ai_add_code(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_t *label;
+
+    lv_obj_set_width(box, LV_PCT(100));
+    lv_obj_set_height(box, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(box, lv_color_hex(0x161B22), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(box, THEME_BORDER_SECONDARY, 0);
+    lv_obj_set_style_border_width(box, 1, 0);
+    lv_obj_set_style_border_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(box, 8, 0);
+    lv_obj_set_style_pad_all(box, 12, 0);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    label = lv_label_create(box);
+    lv_label_set_text(label, text);
+    ai_style_wrapped(label, lv_color_hex(0xE6EDF3));
+}
+
+static void ai_add_table(lv_obj_t *parent, const ai_md_block_t *block)
+{
+    lv_obj_t *grid = lv_obj_create(parent);
+    int cols = block->cols;
+    int rows = block->rows;
+    char cell[AI_TEXT_MAX];
+
+    if (cols < 1) {
+        cols = 1;
+    }
+    if (cols > AI_MD_MAX_COLS) {
+        cols = AI_MD_MAX_COLS;
+    }
+    if (rows > AI_MD_MAX_ROWS) {
+        rows = AI_MD_MAX_ROWS;
+    }
+    lv_obj_set_width(grid, LV_PCT(100));
+    lv_obj_set_height(grid, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(grid, lv_color_hex(0x0D1117), 0);
+    lv_obj_set_style_bg_opa(grid, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(grid, THEME_BORDER_SECONDARY, 0);
+    lv_obj_set_style_border_width(grid, 1, 0);
+    lv_obj_set_style_radius(grid, 8, 0);
+    lv_obj_set_style_pad_all(grid, 0, 0);
+    lv_obj_set_style_pad_row(grid, 0, 0);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_clip_corner(grid, true, 0);
+    lv_obj_clear_flag(grid, LV_OBJ_FLAG_SCROLLABLE);
+
+    for (int r = 0; r < rows; r++) {
+        lv_obj_t *row = lv_obj_create(grid);
+        bool head = r == 0;
+
+        lv_obj_set_width(row, LV_PCT(100));
+        lv_obj_set_height(row, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_radius(row, 0, 0);
+        lv_obj_set_style_pad_all(row, 0, 0);
+        lv_obj_set_style_pad_column(row, 0, 0);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        for (int c = 0; c < cols; c++) {
+            const char *raw = NULL;
+            size_t raw_len = 0;
+            lv_obj_t *cell_obj = lv_obj_create(row);
+            lv_obj_t *label;
+
+            lv_obj_set_width(cell_obj, 0);
+            lv_obj_set_flex_grow(cell_obj, 1);
+            lv_obj_set_style_min_width(cell_obj, 0, 0);
+            lv_obj_set_height(cell_obj, LV_SIZE_CONTENT);
+            lv_obj_set_style_bg_color(cell_obj, head ? lv_color_hex(0x1F2937) : lv_color_hex(0x111827), 0);
+            lv_obj_set_style_bg_opa(cell_obj, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_side(cell_obj, LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_BOTTOM, 0);
+            lv_obj_set_style_border_width(cell_obj, 1, 0);
+            lv_obj_set_style_border_color(cell_obj, THEME_BORDER_DIVIDER, 0);
+            lv_obj_set_style_radius(cell_obj, 0, 0);
+            lv_obj_set_style_pad_left(cell_obj, 8, 0);
+            lv_obj_set_style_pad_right(cell_obj, 8, 0);
+            lv_obj_set_style_pad_top(cell_obj, 6, 0);
+            lv_obj_set_style_pad_bottom(cell_obj, 6, 0);
+            lv_obj_clear_flag(cell_obj, LV_OBJ_FLAG_SCROLLABLE);
+            if (!ai_markdown_table_cell(block, r, c, &raw, &raw_len)) {
+                raw = "";
+                raw_len = 0;
+            }
+            ai_markdown_plain(raw, raw + raw_len, cell, sizeof(cell));
+            label = lv_label_create(cell_obj);
+            lv_label_set_text(label, cell);
+            ai_style_wrapped(label, head ? THEME_TEXT_PRIMARY : THEME_TEXT_SECONDARY);
+        }
+    }
+    mbedtls_platform_zeroize(cell, sizeof(cell));
+}
+
+static void ai_add_user_message(const char *text)
+{
+    lv_obj_t *box = ai_message_box();
+    lv_obj_t *label = lv_label_create(box);
+
+    lv_label_set_text_fmt(label, "我\n%s", text);
+    ai_style_wrapped(label, THEME_TEXT_PRIMARY);
+}
+
+static void ai_add_assistant_message(const char *text)
+{
+    lv_obj_t *box = ai_message_box();
+    lv_obj_t *role = lv_label_create(box);
+    ai_md_block_t blocks[32];
+    char shown[AI_TEXT_MAX];
+    int count;
+
+    lv_label_set_text(role, "AI");
+    lv_obj_set_style_text_font(role, &APP_FONT, 0);
+    lv_obj_set_style_text_color(role, THEME_SUCCESS_LIGHT, 0);
+    count = ai_markdown_parse(text, blocks, 32);
+    if (count <= 0) {
+        ai_add_paragraph(box, text, THEME_SUCCESS_LIGHT);
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        const ai_md_block_t *block = &blocks[i];
+
+        if (block->kind == AI_MD_CODE) {
+            size_t n = (size_t)(block->end - block->start);
+            if (n >= sizeof(shown)) {
+                n = sizeof(shown) - 1;
+            }
+            memcpy(shown, block->start, n);
+            shown[n] = '\0';
+            ai_add_code(box, shown);
+        } else if (block->kind == AI_MD_TABLE) {
+            ai_add_table(box, block);
+        } else if (block->kind == AI_MD_HEADING) {
+            ai_markdown_plain(block->start, block->end, shown, sizeof(shown));
+            ai_add_heading(box, block->level, shown);
+        } else {
+            ai_markdown_plain(block->start, block->end, shown, sizeof(shown));
+            ai_add_paragraph(box, shown, THEME_SUCCESS_LIGHT);
+        }
+    }
+    mbedtls_platform_zeroize(shown, sizeof(shown));
+}
+
+static bool ai_chat_enter_pressed(const tab5_keyboard_event_t *evt)
+{
+    ui_hw_textarea_key_t key = UI_HW_TEXTAREA_KEY_NONE;
+
+    return evt && ui_hw_textarea_parse_key(evt->chars, evt->length, &key) &&
+           key == UI_HW_TEXTAREA_KEY_ENTER;
+}
+
 static void ai_rebuild_messages(void)
 {
     int count;
@@ -237,20 +454,15 @@ static void ai_rebuild_messages(void)
     for (int i = 0; i < count; ++i) {
         char role[16];
         char text[AI_TEXT_MAX];
-        lv_obj_t *line;
-        bool mine;
 
         if (!ai_chat_history_get(i, role, sizeof(role), text, sizeof(text))) {
             continue;
         }
-        mine = strcmp(role, "user") == 0;
-        line = lv_label_create(s_ai_log);
-        lv_label_set_text_fmt(line, "%s\n%s", mine ? "我" : "AI", text);
-        lv_obj_set_width(line, LV_PCT(100));
-        lv_label_set_long_mode(line, LV_LABEL_LONG_WRAP);
-        lv_obj_set_style_text_font(line, &APP_FONT, 0);
-        lv_obj_set_style_text_color(line, mine ? THEME_TEXT_PRIMARY : THEME_SUCCESS_LIGHT, 0);
-        lv_obj_set_style_bg_opa(line, LV_OPA_TRANSP, 0);
+        if (strcmp(role, "user") == 0) {
+            ai_add_user_message(text);
+        } else {
+            ai_add_assistant_message(text);
+        }
         mbedtls_platform_zeroize(text, sizeof(text));
     }
     if (job == AI_JOB_BUSY) {
@@ -347,6 +559,15 @@ static void ai_poll_hardware_keys(void)
         if (err != ESP_OK || evt.length == 0) {
             continue;
         }
+        if (s_ai_active_ta == s_ai_input && ai_chat_enter_pressed(&evt)) {
+            bool ctrl = (evt.modifier & UI_HW_MOD_CTRL) != 0U &&
+                        (evt.modifier & UI_HW_MOD_ALT) == 0U;
+            if (ctrl) {
+                ui_hw_pinyin_input_reset(s_ai_hw_pinyin);
+                ai_send_input();
+                continue;
+            }
+        }
         {
             bool ime_before = ai_ime_is_enabled();
             if (ui_hw_pinyin_input_handle_event(s_ai_hw_pinyin, evt.chars, evt.length, evt.modifier)) {
@@ -355,6 +576,10 @@ static void ai_poll_hardware_keys(void)
                 }
                 continue;
             }
+        }
+        if (s_ai_active_ta == s_ai_input && ai_chat_enter_pressed(&evt)) {
+            lv_textarea_add_char(s_ai_input, '\n');
+            continue;
         }
         if (ui_hw_textarea_parse_key(evt.chars, evt.length, &key) &&
             ui_hw_textarea_apply_edit_key(s_ai_active_ta, key)) {
@@ -367,7 +592,7 @@ static void ai_poll_hardware_keys(void)
             char ch = evt.chars[n];
             if (ch == '\r' || ch == '\n') {
                 if (s_ai_active_ta == s_ai_input) {
-                    ai_send_input();
+                    lv_textarea_add_char(s_ai_input, '\n');
                 }
             } else if (ch == '\b' || (uint8_t)ch == 0x7f) {
                 lv_textarea_delete_char(s_ai_active_ta);
@@ -563,7 +788,7 @@ static void ai_panel_create(void)
 
     input_row = lv_obj_create(s_ai_panel);
     lv_obj_set_width(input_row, LV_PCT(100));
-    lv_obj_set_height(input_row, 56);
+    lv_obj_set_height(input_row, 104);
     lv_obj_set_style_bg_opa(input_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_opa(input_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_all(input_row, 0, 0);
@@ -571,8 +796,10 @@ static void ai_panel_create(void)
     lv_obj_set_flex_flow(input_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(input_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(input_row, LV_OBJ_FLAG_SCROLLABLE);
-    s_ai_input = ai_make_ta(input_row, "输入消息", false);
+    s_ai_input = ai_make_ta(input_row, "回车换行，Ctrl+回车发送", false);
     lv_obj_set_flex_grow(s_ai_input, 1);
+    lv_obj_set_height(s_ai_input, 96);
+    lv_textarea_set_one_line(s_ai_input, false);
     lv_textarea_set_max_length(s_ai_input, AI_TEXT_MAX - 1);
     ime_btn = create_button(input_row, "中", &s_style_secondary_btn, &s_style_secondary_btn_pressed);
     lv_obj_set_size(ime_btn, 64, 48);
