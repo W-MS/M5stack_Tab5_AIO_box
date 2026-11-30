@@ -700,7 +700,9 @@ void ui_server_list_create(lv_obj_t *parent)
 
     s_session_row = lv_obj_create(s_statusbar_bottom);
     lv_obj_null_on_delete(&s_session_row);
+    lv_obj_set_width(s_session_row, 0);
     lv_obj_set_flex_grow(s_session_row, 1);
+    lv_obj_set_style_min_width(s_session_row, 0, 0);
     lv_obj_set_height(s_session_row, SESSION_BUTTON_H);
     lv_obj_set_style_bg_opa(s_session_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_opa(s_session_row, LV_OPA_TRANSP, 0);
@@ -721,7 +723,7 @@ void ui_server_list_create(lv_obj_t *parent)
 
     s_net_chip_row = lv_obj_create(s_statusbar_bottom);
     lv_obj_null_on_delete(&s_net_chip_row);
-    lv_obj_set_size(s_net_chip_row, LV_SIZE_CONTENT, 46);
+    lv_obj_set_height(s_net_chip_row, 46);
     lv_obj_set_flex_grow(s_net_chip_row, 0);
     lv_obj_set_style_bg_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
@@ -742,6 +744,7 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_null_on_delete(&s_wg_ip_chip);
     lv_obj_add_flag(s_wg_ip_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_wg_ip_chip, on_wg_ip_chip_click, LV_EVENT_CLICKED, NULL);
+    layout_net_chip_row();
 
     s_list_scroll = lv_obj_create(s_root);
     lv_obj_null_on_delete(&s_list_scroll);
