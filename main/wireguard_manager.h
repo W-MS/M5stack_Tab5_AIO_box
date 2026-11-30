@@ -31,6 +31,7 @@ typedef struct {
     uint16_t port;
     char peer_public_key[WG_KEY_LEN];
     char private_key[WG_KEY_LEN];
+    char preshared_key[WG_KEY_LEN];
     char local_ip[WG_IP_LEN];
     char peer_ip[WG_IP_LEN];
     uint16_t keepalive_sec;
@@ -58,9 +59,26 @@ esp_err_t wireguard_manager_init(void);
 void wireguard_manager_on_wifi(bool connected);
 
 esp_err_t wireguard_manager_get_profile(wg_profile_t *out);
+
+/**
+ * Persist the profile. When connect is true, also bring the tunnel up and
+ * enable auto-connect. When false, the running tunnel is left as it is.
+ */
+esp_err_t wireguard_manager_save(const wg_profile_t *profile, bool connect);
 esp_err_t wireguard_manager_save_and_connect(const wg_profile_t *profile);
 esp_err_t wireguard_manager_disconnect(void);
 esp_err_t wireguard_manager_clear(void);
+
+/** Re-read NVS after a backup restore. Does not start the tunnel. */
+esp_err_t wireguard_manager_reload(void);
+
+esp_err_t wireguard_manager_generate_preshared_key(char *out, size_t out_len);
+esp_err_t wireguard_manager_export_profile(const wg_profile_t *profile,
+                                           const char *path,
+                                           char *message,
+                                           size_t message_len);
+esp_err_t wireguard_manager_import_file(const char *path, char *message, size_t message_len);
+
 void wireguard_manager_get_status(wg_status_t *out);
 void wireguard_manager_format_heartbeat(const wg_status_t *status, char *buf, size_t len);
 

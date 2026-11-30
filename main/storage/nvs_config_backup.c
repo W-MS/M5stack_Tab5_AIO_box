@@ -2,6 +2,7 @@
 #include "storage/server_config.h"
 #include "security/password_crypto.h"
 #include "wifi_manager.h"
+#include "wireguard_manager.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -28,9 +29,10 @@ static const char *const BACKUP_NAMESPACES[] = {
     "srv_cfg",
     "app_settings",
     "wifi_creds",
+    "wg_cfg",
 };
 
-#define BACKUP_MIGRATION_SCHEMA 1
+#define BACKUP_MIGRATION_SCHEMA 2
 #define BACKUP_KDF_ITERATIONS   12000u
 #define BACKUP_SALT_LEN         16
 #define BACKUP_NONCE_LEN        12
@@ -403,6 +405,10 @@ static esp_err_t apply_migration_servers(const cJSON *payload, int *out_count)
         strlcpy(entry.password, json_string_or_empty(item, "password"), sizeof(entry.password));
         strlcpy(entry.auto_cmd, json_string_or_empty(item, "auto_cmd"), sizeof(entry.auto_cmd));
         entry.icon_id = (uint8_t)json_int_or_default(item, "icon_id", 0);
+        entry.tunnel = (uint8_t)json_int_or_default(item, "tunnel", SERVER_TUNNEL_NONE);
+        if (entry.tunnel != SERVER_TUNNEL_WG) {
+            entry.tunnel = SERVER_TUNNEL_NONE;
+        }
 
         if (!entry.host[0] || !entry.username[0]) {
             mbedtls_platform_zeroize(&entry, sizeof(entry));
@@ -459,7 +465,48 @@ static esp_err_t apply_migration_wifi(const cJSON *payload, int *out_count)
     return ESP_OK;
 }
 
-static esp_err_t apply_decoded_migration_payload(cJSON *payload, int *out_servers, int *out_wifi)
+static esp_err_t apply_migration_wireguard(const cJSON *payload, int *out_state)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(payload, "wireguard");
+    wg_profile_t profile;
+
+    if (out_state) {
+        *out_state = 0;
+    }
+    if (!item) {
+        return ESP_OK;
+    }
+    if (cJSON_IsNull(item)) {
+        esp_err_t err = wireguard_manager_clear();
+        if (err == ESP_OK && out_state) {
+            *out_state = 2;
+        }
+        return err;
+    }
+    if (!cJSON_IsObject(item)) {
+        return ESP_OK;
+    }
+
+    (void)wireguard_manager_disconnect();
+    memset(&profile, 0, sizeof(profile));
+    strlcpy(profile.endpoint, json_string_or_empty(item, "endpoint"), sizeof(profile.endpoint));
+    profile.port = (uint16_t)json_int_or_default(item, "port", 51820);
+    strlcpy(profile.peer_public_key, json_string_or_empty(item, "peer_public_key"), sizeof(profile.peer_public_key));
+    strlcpy(profile.private_key, json_string_or_empty(item, "private_key"), sizeof(profile.private_key));
+    strlcpy(profile.preshared_key, json_string_or_empty(item, "preshared_key"), sizeof(profile.preshared_key));
+    strlcpy(profile.local_ip, json_string_or_empty(item, "local_ip"), sizeof(profile.local_ip));
+    strlcpy(profile.peer_ip, json_string_or_empty(item, "peer_ip"), sizeof(profile.peer_ip));
+    profile.keepalive_sec = (uint16_t)json_int_or_default(item, "keepalive_sec", 25);
+    profile.auto_connect = json_int_or_default(item, "auto_connect", 0) != 0;
+    esp_err_t err = wireguard_manager_save(&profile, false);
+    mbedtls_platform_zeroize(&profile, sizeof(profile));
+    if (err == ESP_OK && out_state) {
+        *out_state = 1;
+    }
+    return err;
+}
+
+static esp_err_t apply_decoded_migration_payload(cJSON *payload, int *out_servers, int *out_wifi, int *out_wg)
 {
     if (!payload) {
         return ESP_ERR_INVALID_ARG;
@@ -467,9 +514,13 @@ static esp_err_t apply_decoded_migration_payload(cJSON *payload, int *out_server
 
     int servers = 0;
     int wifi = 0;
+    int wireguard_state = 0;
     esp_err_t err = apply_migration_servers(payload, &servers);
     if (err == ESP_OK) {
         err = apply_migration_wifi(payload, &wifi);
+    }
+    if (err == ESP_OK) {
+        err = apply_migration_wireguard(payload, &wireguard_state);
     }
     if (err == ESP_OK) {
         if (out_servers) {
@@ -477,6 +528,9 @@ static esp_err_t apply_decoded_migration_payload(cJSON *payload, int *out_server
         }
         if (out_wifi) {
             *out_wifi = wifi;
+        }
+        if (out_wg) {
+            *out_wg = wireguard_state;
         }
     }
     return err;
@@ -526,6 +580,7 @@ static esp_err_t add_migration_payload(cJSON *root, const char *backup_password)
         cJSON_AddStringToObject(item, "password", entry.password);
         cJSON_AddStringToObject(item, "auto_cmd", entry.auto_cmd);
         cJSON_AddNumberToObject(item, "icon_id", entry.icon_id);
+        cJSON_AddNumberToObject(item, "tunnel", entry.tunnel);
         cJSON_AddItemToArray(servers, item);
         mbedtls_platform_zeroize(&entry, sizeof(entry));
     }
@@ -548,8 +603,35 @@ static esp_err_t add_migration_payload(cJSON *root, const char *backup_password)
     }
     mbedtls_platform_zeroize(networks, sizeof(networks));
 
+    {
+        wg_profile_t wg_profile;
+        memset(&wg_profile, 0, sizeof(wg_profile));
+        if (wireguard_manager_get_profile(&wg_profile) == ESP_OK) {
+            cJSON *wg = cJSON_CreateObject();
+            if (!wg) {
+                mbedtls_platform_zeroize(&wg_profile, sizeof(wg_profile));
+                cJSON_Delete(payload);
+                return ESP_ERR_NO_MEM;
+            }
+            cJSON_AddStringToObject(wg, "endpoint", wg_profile.endpoint);
+            cJSON_AddNumberToObject(wg, "port", wg_profile.port);
+            cJSON_AddStringToObject(wg, "peer_public_key", wg_profile.peer_public_key);
+            cJSON_AddStringToObject(wg, "private_key", wg_profile.private_key);
+            cJSON_AddStringToObject(wg, "preshared_key", wg_profile.preshared_key);
+            cJSON_AddStringToObject(wg, "local_ip", wg_profile.local_ip);
+            cJSON_AddStringToObject(wg, "peer_ip", wg_profile.peer_ip);
+            cJSON_AddNumberToObject(wg, "keepalive_sec", wg_profile.keepalive_sec);
+            cJSON_AddNumberToObject(wg, "auto_connect", wg_profile.auto_connect ? 1 : 0);
+            cJSON_AddItemToObject(payload, "wireguard", wg);
+            mbedtls_platform_zeroize(&wg_profile, sizeof(wg_profile));
+        } else {
+            cJSON_AddNullToObject(payload, "wireguard");
+        }
+    }
+
     int migration_server_count = cJSON_GetArraySize(servers);
     int migration_wifi_count = cJSON_GetArraySize(wifi);
+    bool migration_has_wg = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(payload, "wireguard"));
     char *plain_text = cJSON_PrintUnformatted(payload);
     delete_sensitive_json(payload);
     if (!plain_text) {
@@ -604,7 +686,10 @@ static esp_err_t add_migration_payload(cJSON *root, const char *backup_password)
     }
 
     cJSON_AddItemToObject(root, "migration", migration);
-    ESP_LOGI(TAG, "migration payload added: servers=%d wifi=%d", migration_server_count, migration_wifi_count);
+    ESP_LOGI(TAG, "migration payload added: servers=%d wifi=%d wg=%s",
+             migration_server_count,
+             migration_wifi_count,
+             migration_has_wg ? "yes" : "no");
     return ESP_OK;
 }
 
@@ -1161,7 +1246,12 @@ static esp_err_t nvs_config_backup_import_impl(const char *backup_password,
     if (migration_mode) {
         int migrated_servers = 0;
         int migrated_wifi = 0;
-        esp_err_t err = apply_decoded_migration_payload(migration_payload, &migrated_servers, &migrated_wifi);
+        int migrated_wg = 0;
+        const char *wg_text = "未包含";
+        esp_err_t err = apply_decoded_migration_payload(migration_payload,
+                                                       &migrated_servers,
+                                                       &migrated_wifi,
+                                                       &migrated_wg);
         delete_sensitive_json(migration_payload);
         if (err != ESP_OK) {
             cJSON_Delete(root);
@@ -1169,14 +1259,23 @@ static esp_err_t nvs_config_backup_import_impl(const char *backup_password,
             return err;
         }
         (void)server_config_init();
+        (void)wireguard_manager_reload();
+        if (migrated_wg == 1) {
+            wg_text = "已恢复";
+        } else if (migrated_wg == 2) {
+            wg_text = "已清除";
+        }
         cJSON_Delete(root);
         set_message(message, message_len,
-                    "已导入加密备份：%d 个服务器、%d 个 WiFi",
+                    "已导入加密备份：%d 个服务器、%d 个 WiFi，WireGuard %s",
                     migrated_servers,
-                    migrated_wifi);
+                    migrated_wifi,
+                    wg_text);
         return ESP_OK;
     }
 
+    (void)wireguard_manager_disconnect();
+    (void)wireguard_manager_reload();
     cJSON_Delete(root);
     set_message(message, message_len, "已导入非加密备份 %d 项", imported);
     return ESP_OK;

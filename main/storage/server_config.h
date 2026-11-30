@@ -17,6 +17,9 @@ extern "C" {
 #define MAX_SERVERS          10
 #define SERVER_NVS_NAMESPACE "srv_cfg"
 
+#define SERVER_TUNNEL_NONE 0
+#define SERVER_TUNNEL_WG   1
+
 /** 服务器连接条目 */
 typedef struct {
     char     name[32];       /**< 显示名称 */
@@ -26,6 +29,7 @@ typedef struct {
     char     password[64];   /**< 登录密码 */
     char     auto_cmd[128];  /**< 连接后自动执行的命令（如 "btop"） */
     uint8_t  icon_id;        /**< UI icon index */
+    uint8_t  tunnel;         /**< SERVER_TUNNEL_NONE or SERVER_TUNNEL_WG */
 } server_entry_t;
 
 /**
