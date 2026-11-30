@@ -69,6 +69,7 @@
 - 支持全选、复制、剪切、删除等批量操作
 - 支持图像查看、文本查看、EXIF 信息显示、MP3/FLAC 音乐播放
 - WiFi 环境下可开启在线文件管理器，通过浏览器访问设备文件
+- 浏览器入口增加配置管理，可编辑 WireGuard、已保存的 Wi-Fi 和 SSH 服务器。WireGuard 地址可写网段，例如 `10.0.0.1/24`。SSH 认证可在密码、密钥和加密密钥之间切换，密钥从 TF 卡或 U 盘选择
 
 ![文件管理器](images/cn_tab5_3.jpg)
 ![图像浏览](images/cn_tab5_7.jpg)
@@ -93,7 +94,8 @@
 
 - `flash_at_0x0/tab5_full_flash.bin` 是合并后的完整固件，请从 `0x0` 地址刷入。
 - `flash_at_0x0/261130_wireguard.bin` 是带 WireGuard 的完整固件，应用版本号为 `261130_wireguard`，同样从 `0x0` 地址刷入。主程序在 `0x20000`，factory 分区仍是原来的 updater。
-- `flash_at_0x0/261130_wireguard2.bin` 是当前完整固件，应用版本号为 `261130_wireguard2`，从 `0x0` 地址刷入。在上一份基础上增加预共享密钥、系统备份中的 WireGuard、单独导入导出，以及服务器可选 WG 隧道。主程序在 `0x20000`，factory 分区仍是原来的 updater。
+- `flash_at_0x0/261130_wireguard2.bin` 是上一份完整固件，应用版本号为 `261130_wireguard2`，从 `0x0` 地址刷入。在上一份基础上增加预共享密钥、系统备份中的 WireGuard、单独导入导出，以及服务器可选 WG 隧道。主程序在 `0x20000`，factory 分区仍是原来的 updater。
+- `flash_at_0x0/261130_webcfg.bin` 是当前完整固件，应用版本号为 `261130_webcfg`，从 `0x0` 地址刷入。增加网页配置管理、WireGuard 网段地址，以及 SSH 密码、密钥和加密密钥。主程序在 `0x20000`，factory 分区仍是原来的 updater。
 - `Partition_images/` 提供单独分区镜像和详细的 esptool 刷机命令。
 - 当前分区布局兼容 [bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)：`main_app` 是第一个 app 分区，地址为 `0x20000`，Launcher 这类整包提取机制会选中 SSH 客户端主程序。
 - 如果当前 app 由 Launcher 引导启动，固件升级页仍可检测更新信息，但不会显示“立即更新”按钮，也不能在 app 内直接安装 OTA；这种模式下请通过 Launcher 更新。

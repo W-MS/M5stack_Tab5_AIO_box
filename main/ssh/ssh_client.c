@@ -15,6 +15,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static const char *TAG = "ssh_client";
 
@@ -208,7 +209,9 @@ esp_err_t ssh_client_connect_handle(ssh_client_t *client,
             emit_event(client, SSH_EVT_ERROR, "WireGuard 未连接，无法走该隧道");
             return ESP_FAIL;
         }
-        if (ssh_options_set(client->session, SSH_OPTIONS_BINDADDR, wg_status.local_ip) < 0) {
+        char bind_ip[WG_IP_LEN];
+        if (!wireguard_manager_split_ipv4(wg_status.local_ip, bind_ip, sizeof(bind_ip), NULL) ||
+            ssh_options_set(client->session, SSH_OPTIONS_BINDADDR, bind_ip) < 0) {
             ssh_free(client->session);
             client->session = NULL;
             client->connecting = false;
@@ -246,7 +249,48 @@ esp_err_t ssh_client_connect_handle(ssh_client_t *client,
         return ESP_FAIL;
     }
 
-    rc = ssh_userauth_password(client->session, NULL, cfg->password);
+    if (cfg->auth == SERVER_AUTH_KEY || cfg->auth == SERVER_AUTH_KEY_PASSPHRASE) {
+        ssh_key privkey = NULL;
+        const char *passphrase = NULL;
+        struct stat key_st;
+
+        if (strstr(cfg->key_path, "..") != NULL ||
+            (strncmp(cfg->key_path, "/sdcard/", 8) != 0 && strncmp(cfg->key_path, "/usb0/", 6) != 0) ||
+            stat(cfg->key_path, &key_st) != 0 || !S_ISREG(key_st.st_mode)) {
+            ssh_disconnect(client->session);
+            ssh_free(client->session);
+            client->session = NULL;
+            client->connecting = false;
+            emit_event(client, SSH_EVT_AUTH_FAILED, "密钥文件不存在");
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (cfg->auth == SERVER_AUTH_KEY_PASSPHRASE) {
+            if (cfg->password[0] == '\0') {
+                ssh_disconnect(client->session);
+                ssh_free(client->session);
+                client->session = NULL;
+                client->connecting = false;
+                emit_event(client, SSH_EVT_AUTH_FAILED, "请填写密钥解密密码");
+                return ESP_ERR_INVALID_ARG;
+            }
+            passphrase = cfg->password;
+        }
+        if (ssh_pki_import_privkey_file(cfg->key_path, passphrase, NULL, NULL, &privkey) != SSH_OK || !privkey) {
+            if (privkey) {
+                ssh_key_free(privkey);
+            }
+            ssh_disconnect(client->session);
+            ssh_free(client->session);
+            client->session = NULL;
+            client->connecting = false;
+            emit_event(client, SSH_EVT_AUTH_FAILED, "无法读取密钥文件");
+            return ESP_ERR_INVALID_ARG;
+        }
+        rc = ssh_userauth_publickey(client->session, NULL, privkey);
+        ssh_key_free(privkey);
+    } else {
+        rc = ssh_userauth_password(client->session, NULL, cfg->password);
+    }
     if (client->cancel_requested) {
         goto cleanup_cancelled;
     }

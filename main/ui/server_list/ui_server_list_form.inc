@@ -576,6 +576,274 @@ static void on_tunnel_wg(lv_event_t *e)
     select_server_tunnel(SERVER_TUNNEL_WG);
 }
 
+#include <dirent.h>
+#include <sys/stat.h>
+#include "storage/usb_storage.h"
+
+#define KEY_PICK_MAX 40
+
+static char s_pick_paths[KEY_PICK_MAX][SERVER_KEY_PATH_LEN];
+static char s_pick_dir[SERVER_KEY_PATH_LEN];
+static uint8_t s_pick_is_dir[KEY_PICK_MAX];
+static int s_pick_count;
+
+static void show_key_file_browser(const char *dir);
+static void update_key_path_label(void);
+static void select_server_auth(uint8_t auth);
+static lv_obj_t *make_tunnel_button(lv_obj_t *parent, const char *text, lv_event_cb_t cb);
+
+static bool server_key_path_ok(const char *path)
+{
+    if (!path || path[0] == '\0' || strstr(path, "..") != NULL) {
+        return false;
+    }
+    return strncmp(path, "/sdcard/", 8) == 0 || strncmp(path, "/usb0/", 6) == 0;
+}
+
+static void update_key_path_label(void)
+{
+    if (!s_form.key_label) {
+        return;
+    }
+    lv_label_set_text(s_form.key_label, s_form.key_path[0] ? s_form.key_path : TRS("未选择密钥文件"));
+}
+
+static void select_server_auth(uint8_t auth)
+{
+    s_form.auth = (auth == SERVER_AUTH_KEY || auth == SERVER_AUTH_KEY_PASSPHRASE)
+                      ? auth
+                      : SERVER_AUTH_PASSWORD;
+    style_tunnel_button(s_form.auth_password_btn, s_form.auth == SERVER_AUTH_PASSWORD);
+    style_tunnel_button(s_form.auth_key_btn, s_form.auth == SERVER_AUTH_KEY);
+    style_tunnel_button(s_form.auth_enc_btn, s_form.auth == SERVER_AUTH_KEY_PASSPHRASE);
+    if (s_form.pass_box) {
+        if (s_form.auth == SERVER_AUTH_KEY) {
+            lv_obj_add_flag(s_form.pass_box, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(s_form.pass_box, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (s_form.key_box) {
+        if (s_form.auth == SERVER_AUTH_PASSWORD) {
+            lv_obj_add_flag(s_form.key_box, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(s_form.key_box, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (s_form.pass_label) {
+        lv_label_set_text(s_form.pass_label,
+                          s_form.auth == SERVER_AUTH_KEY_PASSPHRASE ? TRS("密钥解密密码") : TRS("密码"));
+    }
+    if (s_form.pass_ta) {
+        lv_textarea_set_placeholder_text(s_form.pass_ta,
+                                         s_form.auth == SERVER_AUTH_KEY_PASSPHRASE
+                                             ? TRS("解密私钥的密码")
+                                             : TRS("留空则按空密码连接"));
+    }
+}
+
+static void on_auth_password(lv_event_t *e)
+{
+    (void)e;
+    select_server_auth(SERVER_AUTH_PASSWORD);
+}
+
+static void on_auth_key(lv_event_t *e)
+{
+    (void)e;
+    select_server_auth(SERVER_AUTH_KEY);
+}
+
+static void on_auth_enc(lv_event_t *e)
+{
+    (void)e;
+    select_server_auth(SERVER_AUTH_KEY_PASSPHRASE);
+}
+
+static void close_key_file_browser(void)
+{
+    if (s_form.key_browser) {
+        lv_obj_del_async(s_form.key_browser);
+        s_form.key_browser = NULL;
+    }
+}
+
+static void on_key_browser_close(lv_event_t *e)
+{
+    (void)e;
+    close_key_file_browser();
+}
+
+static void on_key_pick_click(lv_event_t *e)
+{
+    int index = (int)(uintptr_t)lv_event_get_user_data(e) - 1;
+    char next[SERVER_KEY_PATH_LEN];
+
+    if (index < 0 || index >= s_pick_count) {
+        return;
+    }
+    if (s_pick_is_dir[index]) {
+        strlcpy(next, s_pick_paths[index], sizeof(next));
+        show_key_file_browser(next);
+        return;
+    }
+    strlcpy(s_form.key_path, s_pick_paths[index], sizeof(s_form.key_path));
+    update_key_path_label();
+    close_key_file_browser();
+}
+
+static void on_key_up_click(lv_event_t *e)
+{
+    char parent[SERVER_KEY_PATH_LEN];
+    const char *slash;
+
+    (void)e;
+    slash = strrchr(s_pick_dir, '/');
+    if (!slash || slash == s_pick_dir) {
+        return;
+    }
+    snprintf(parent, sizeof(parent), "%.*s", (int)(slash - s_pick_dir), s_pick_dir);
+    if (strcmp(parent, "/sdcard") != 0 && strcmp(parent, "/usb0") != 0 &&
+        strncmp(parent, "/sdcard/", 8) != 0 && strncmp(parent, "/usb0/", 6) != 0) {
+        return;
+    }
+    show_key_file_browser(parent);
+}
+
+static void on_key_tf_root(lv_event_t *e)
+{
+    (void)e;
+    show_key_file_browser(TF_CARD_MOUNT_POINT);
+}
+
+static void on_key_usb_root(lv_event_t *e)
+{
+    (void)e;
+    show_key_file_browser(USB_STORAGE_MOUNT_POINT);
+}
+
+static void show_key_file_browser(const char *dir)
+{
+    lv_obj_t *panel;
+    lv_obj_t *title;
+    lv_obj_t *list;
+    lv_obj_t *actions;
+    DIR *handle;
+    int shown = 0;
+
+    if (!dir || (strncmp(dir, "/sdcard", 7) != 0 && strncmp(dir, "/usb0", 5) != 0)) {
+        return;
+    }
+    strlcpy(s_pick_dir, dir, sizeof(s_pick_dir));
+    close_key_file_browser();
+    s_pick_count = 0;
+    s_form.key_browser = create_modal_overlay(on_key_browser_close);
+    panel = lv_obj_create(s_form.key_browser);
+    lv_obj_set_size(panel, 760, 520);
+    lv_obj_center(panel);
+    lv_obj_set_style_pad_all(panel, 16, 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(panel, 8, 0);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    title = lv_label_create(panel);
+    lv_label_set_text(title, s_pick_dir);
+    lv_obj_set_width(title, LV_PCT(100));
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(title, &APP_FONT, 0);
+
+    actions = lv_obj_create(panel);
+    lv_obj_set_width(actions, LV_PCT(100));
+    lv_obj_set_height(actions, 48);
+    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(actions, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(actions, 0, 0);
+    lv_obj_set_style_pad_column(actions, 8, 0);
+    lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
+    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
+    if (strcmp(s_pick_dir, "/sdcard") != 0 && strcmp(s_pick_dir, "/usb0") != 0) {
+        lv_obj_t *up = make_tunnel_button(actions, "返回上级", on_key_up_click);
+        lv_obj_set_width(up, 140);
+    }
+    if (tf_card_is_mounted()) {
+        lv_obj_t *tf = make_tunnel_button(actions, "TF 卡", on_key_tf_root);
+        lv_obj_set_width(tf, 120);
+    }
+    if (usb_storage_is_mounted()) {
+        lv_obj_t *usb = make_tunnel_button(actions, "U盘", on_key_usb_root);
+        lv_obj_set_width(usb, 120);
+    }
+
+    list = lv_obj_create(panel);
+    lv_obj_set_width(list, LV_PCT(100));
+    lv_obj_set_flex_grow(list, 1);
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(list, 6, 0);
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+
+    handle = opendir(s_pick_dir);
+    if (!handle) {
+        lv_obj_t *empty = lv_label_create(list);
+        lv_label_set_text(empty, TRS("目录打开失败"));
+        lv_obj_set_style_text_font(empty, &APP_FONT, 0);
+    } else {
+        struct dirent *ent;
+        while ((ent = readdir(handle)) != NULL && shown < KEY_PICK_MAX) {
+            char full[SERVER_KEY_PATH_LEN];
+            struct stat st;
+            lv_obj_t *btn;
+            int n;
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+                continue;
+            }
+            n = snprintf(full, sizeof(full), "%s/%s", s_pick_dir, ent->d_name);
+            if (n <= 0 || (size_t)n >= sizeof(full) || stat(full, &st) != 0) {
+                continue;
+            }
+            if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)) {
+                continue;
+            }
+            strlcpy(s_pick_paths[shown], full, sizeof(s_pick_paths[shown]));
+            s_pick_is_dir[shown] = S_ISDIR(st.st_mode) ? 1 : 0;
+            btn = make_tunnel_button(list, ent->d_name, NULL);
+            lv_obj_set_width(btn, LV_PCT(100));
+            if (S_ISDIR(st.st_mode)) {
+                lv_obj_t *label = lv_obj_get_child(btn, 0);
+                if (label) {
+                    lv_label_set_text_fmt(label, LV_SYMBOL_DIRECTORY " %s", ent->d_name);
+                }
+            }
+            lv_obj_add_event_cb(btn, on_key_pick_click, LV_EVENT_CLICKED, (void *)(uintptr_t)(shown + 1));
+            shown++;
+        }
+        closedir(handle);
+        s_pick_count = shown;
+        if (shown == 0) {
+            lv_obj_t *empty = lv_label_create(list);
+            lv_label_set_text(empty, TRS("此文件夹为空"));
+            lv_obj_set_style_text_font(empty, &APP_FONT, 0);
+        }
+    }
+
+    {
+        lv_obj_t *close_btn = make_tunnel_button(panel, "关闭", on_key_browser_close);
+        lv_obj_set_width(close_btn, 140);
+    }
+    (void)actions;
+}
+
+static void on_choose_key_file(lv_event_t *e)
+{
+    (void)e;
+    if (tf_card_is_mounted()) {
+        show_key_file_browser(TF_CARD_MOUNT_POINT);
+    } else if (usb_storage_is_mounted()) {
+        show_key_file_browser(USB_STORAGE_MOUNT_POINT);
+    } else {
+        show_info_dialog("没有存储器", "请先挂载 TF 卡或 U 盘。");
+    }
+}
+
 static lv_obj_t *make_tunnel_button(lv_obj_t *parent, const char *text, lv_event_cb_t cb)
 {
     lv_obj_t *btn = lv_button_create(parent);
@@ -610,6 +878,17 @@ static void on_form_save(lv_event_t *e)
     entry.port = (uint16_t)atoi(lv_textarea_get_text(s_form.port_ta));
     entry.icon_id = s_selected_icon_id;
     entry.tunnel = s_form.tunnel == SERVER_TUNNEL_WG ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE;
+    entry.auth = s_form.auth;
+    strlcpy(entry.key_path, s_form.key_path, sizeof(entry.key_path));
+    if ((entry.auth == SERVER_AUTH_KEY || entry.auth == SERVER_AUTH_KEY_PASSPHRASE) &&
+        !server_key_path_ok(entry.key_path)) {
+        show_info_dialog("密钥文件无效", "请从 TF 卡或 U 盘选择私钥文件。");
+        return;
+    }
+    if (entry.auth == SERVER_AUTH_KEY_PASSPHRASE && entry.password[0] == '\0') {
+        show_info_dialog("信息不完整", "请填写密钥解密密码。");
+        return;
+    }
     if (entry.port == 0) {
         entry.port = 22;
     }
@@ -751,7 +1030,6 @@ static void show_server_form(int edit_index)
         lv_obj_t *tunnel_box = lv_obj_create(row);
         lv_obj_t *tunnel_title;
         lv_obj_t *tunnel_buttons;
-        lv_obj_t *tunnel_hint;
 
         lv_obj_set_width(tunnel_box, LV_PCT(100));
         lv_obj_set_height(tunnel_box, LV_SIZE_CONTENT);
@@ -779,12 +1057,6 @@ static void show_server_form(int edit_index)
         s_form.tunnel_none_btn = make_tunnel_button(tunnel_buttons, "无", on_tunnel_none);
         s_form.tunnel_wg_btn = make_tunnel_button(tunnel_buttons, "WG", on_tunnel_wg);
 
-        tunnel_hint = lv_label_create(tunnel_box);
-        lv_obj_set_width(tunnel_hint, LV_PCT(100));
-        lv_label_set_long_mode(tunnel_hint, LV_LABEL_LONG_WRAP);
-        lv_label_set_text(tunnel_hint, TRS("无：SSH 走 Wi-Fi。WG：只把这台服务器的 SSH 从隧道地址发出，其它流量仍走 Wi-Fi。域名仍由 Wi-Fi 解析，隧道内地址请直接填 IP。"));
-        lv_obj_set_style_text_font(tunnel_hint, &APP_FONT, 0);
-        lv_obj_set_style_text_color(tunnel_hint, THEME_TEXT_TERTIARY, 0);
         select_server_tunnel(SERVER_TUNNEL_NONE);
     }
 
@@ -808,7 +1080,66 @@ static void show_server_form(int edit_index)
     lv_obj_set_style_pad_all(field_pass, 0, 0);
     lv_obj_set_flex_flow(field_pass, LV_FLEX_FLOW_COLUMN);
     lv_obj_clear_flag(field_pass, LV_OBJ_FLAG_SCROLLABLE);
+    s_form.pass_box = field_pass;
     s_form.pass_ta = create_form_field(field_pass, "密码", "留空则按空密码连接", true, false);
+    s_form.pass_label = lv_obj_get_child(lv_obj_get_parent(s_form.pass_ta), 0);
+
+    row = create_form_row(s_form.body);
+    {
+        lv_obj_t *auth_box = lv_obj_create(row);
+        lv_obj_t *auth_title;
+        lv_obj_t *auth_buttons;
+        lv_obj_t *pick;
+
+        lv_obj_set_width(auth_box, LV_PCT(100));
+        lv_obj_set_height(auth_box, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(auth_box, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(auth_box, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_all(auth_box, 0, 0);
+        lv_obj_set_style_pad_row(auth_box, 6, 0);
+        lv_obj_set_flex_flow(auth_box, LV_FLEX_FLOW_COLUMN);
+        lv_obj_clear_flag(auth_box, LV_OBJ_FLAG_SCROLLABLE);
+
+        auth_title = lv_label_create(auth_box);
+        lv_label_set_text(auth_title, TRS("认证"));
+        lv_obj_set_style_text_font(auth_title, &APP_FONT, 0);
+        lv_obj_set_style_text_color(auth_title, THEME_TEXT_SECONDARY, 0);
+
+        auth_buttons = lv_obj_create(auth_box);
+        lv_obj_set_width(auth_buttons, LV_SIZE_CONTENT);
+        lv_obj_set_height(auth_buttons, 48);
+        lv_obj_set_style_bg_opa(auth_buttons, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(auth_buttons, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_all(auth_buttons, 0, 0);
+        lv_obj_set_style_pad_column(auth_buttons, 8, 0);
+        lv_obj_set_flex_flow(auth_buttons, LV_FLEX_FLOW_ROW);
+        lv_obj_clear_flag(auth_buttons, LV_OBJ_FLAG_SCROLLABLE);
+        s_form.auth_password_btn = make_tunnel_button(auth_buttons, "密码", on_auth_password);
+        s_form.auth_key_btn = make_tunnel_button(auth_buttons, "密钥", on_auth_key);
+        s_form.auth_enc_btn = make_tunnel_button(auth_buttons, "加密密钥", on_auth_enc);
+        lv_obj_set_width(s_form.auth_enc_btn, 156);
+
+        s_form.key_box = lv_obj_create(auth_box);
+        lv_obj_set_width(s_form.key_box, LV_PCT(100));
+        lv_obj_set_height(s_form.key_box, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(s_form.key_box, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(s_form.key_box, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_all(s_form.key_box, 0, 0);
+        lv_obj_set_style_pad_column(s_form.key_box, 8, 0);
+        lv_obj_set_flex_flow(s_form.key_box, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(s_form.key_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_clear_flag(s_form.key_box, LV_OBJ_FLAG_SCROLLABLE);
+        s_form.key_label = lv_label_create(s_form.key_box);
+        lv_obj_set_flex_grow(s_form.key_label, 1);
+        lv_label_set_long_mode(s_form.key_label, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(s_form.key_label, &APP_FONT, 0);
+        lv_obj_set_style_text_color(s_form.key_label, THEME_TEXT_PRIMARY, 0);
+        pick = make_tunnel_button(s_form.key_box, "选择密钥文件", on_choose_key_file);
+        lv_obj_set_width(pick, 180);
+        s_form.key_path[0] = '\0';
+        update_key_path_label();
+        select_server_auth(SERVER_AUTH_PASSWORD);
+    }
 
     row = create_form_row(s_form.body);
 
@@ -925,6 +1256,9 @@ static void show_server_form(int edit_index)
             lv_textarea_set_text(s_form.cmd_ta, entry.auto_cmd);
             icon_picker_apply_selection(entry.icon_id);
             select_server_tunnel(entry.tunnel);
+            strlcpy(s_form.key_path, entry.key_path, sizeof(s_form.key_path));
+            update_key_path_label();
+            select_server_auth(entry.auth);
             reset_textarea_view(s_form.name_ta);
             reset_textarea_view(s_form.host_ta);
             reset_textarea_view(s_form.port_ta);

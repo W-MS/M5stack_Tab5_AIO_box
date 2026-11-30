@@ -129,6 +129,10 @@ static void reset_form_state(void)
 static void close_server_form(void)
 {
     close_icon_picker();
+    if (s_form.key_browser) {
+        lv_obj_del(s_form.key_browser);
+        s_form.key_browser = NULL;
+    }
     if (s_form.hw_keyboard_timer) {
         lv_timer_del(s_form.hw_keyboard_timer);
         s_form.hw_keyboard_timer = NULL;

@@ -37,6 +37,7 @@ static const char *TAG = "wg_mgr";
 #define WG_STORE_MAGIC      0x57473031u
 #define WG_STORE_VERSION    2u
 #define WG_STORE_VERSION_V1 1u
+#define WG_IP_STORE_LEN     16
 #define WG_PROFILE_FILE_MAX 8192
 #define WG_AGE_NEVER     UINT32_MAX
 #define WG_TASK_STACK    12288
@@ -49,12 +50,13 @@ typedef struct {
     uint8_t auto_connect;
     uint16_t port;
     uint16_t keepalive_sec;
-    uint16_t reserved;
+    uint8_t local_prefix_code;
+    uint8_t peer_prefix_code;
     char endpoint[WG_ENDPOINT_LEN];
     char peer_public_key[WG_KEY_LEN];
-    char local_ip[WG_IP_LEN];
-    char peer_ip[WG_IP_LEN];
-    char netmask[WG_IP_LEN];
+    char local_ip[WG_IP_STORE_LEN];
+    char peer_ip[WG_IP_STORE_LEN];
+    char netmask[WG_IP_STORE_LEN];
     password_crypto_blob_t private_key;
 } wg_store_v1_t;
 
@@ -64,12 +66,13 @@ typedef struct {
     uint8_t auto_connect;
     uint16_t port;
     uint16_t keepalive_sec;
-    uint16_t reserved;
+    uint8_t local_prefix_code;
+    uint8_t peer_prefix_code;
     char endpoint[WG_ENDPOINT_LEN];
     char peer_public_key[WG_KEY_LEN];
-    char local_ip[WG_IP_LEN];
-    char peer_ip[WG_IP_LEN];
-    char netmask[WG_IP_LEN];
+    char local_ip[WG_IP_STORE_LEN];
+    char peer_ip[WG_IP_STORE_LEN];
+    char netmask[WG_IP_STORE_LEN];
     password_crypto_blob_t private_key;
     uint8_t has_psk;
     uint8_t psk_reserved[3];
@@ -153,19 +156,92 @@ static bool copy_text(char *dst, size_t dst_len, const char *src)
     return dst[0] != '\0';
 }
 
-bool wireguard_manager_valid_ipv4(const char *text)
+static unsigned prefix_from_code(uint8_t code)
+{
+    if (code == 0 || code > 33) {
+        return 32;
+    }
+    return (unsigned)code - 1u;
+}
+
+static uint8_t prefix_to_code(unsigned prefix)
+{
+    if (prefix >= 32) {
+        return 0;
+    }
+    return (uint8_t)(prefix + 1u);
+}
+
+static void ipv4_prefix_to_mask(unsigned prefix, char *out, size_t out_len)
+{
+    uint32_t mask;
+
+    if (prefix > 32) {
+        prefix = 32;
+    }
+    mask = prefix == 0 ? 0u : (0xFFFFFFFFu << (32u - prefix));
+    snprintf(out, out_len, "%u.%u.%u.%u",
+             (unsigned)((mask >> 24) & 255u),
+             (unsigned)((mask >> 16) & 255u),
+             (unsigned)((mask >> 8) & 255u),
+             (unsigned)(mask & 255u));
+}
+
+static void format_ip_prefix(char *dst, size_t dst_len, const char *addr, uint8_t code)
+{
+    unsigned prefix = prefix_from_code(code);
+
+    if (!dst || dst_len == 0) {
+        return;
+    }
+    dst[0] = '\0';
+    if (!addr || addr[0] == '\0') {
+        return;
+    }
+    if (prefix == 32) {
+        strlcpy(dst, addr, dst_len);
+        return;
+    }
+    snprintf(dst, dst_len, "%s/%u", addr, prefix);
+}
+
+bool wireguard_manager_split_ipv4(const char *text, char *address, size_t address_len, int *prefix)
 {
     unsigned a, b, c, d;
-    char tail;
+    unsigned bits = 32;
+    char slash = 0;
+    char tail = 0;
     char buf[WG_IP_LEN];
+    int matched;
 
+    if (address && address_len > 0) {
+        address[0] = '\0';
+    }
     if (!copy_text(buf, sizeof(buf), text)) {
         return false;
     }
-    if (sscanf(buf, "%u.%u.%u.%u%c", &a, &b, &c, &d, &tail) != 4) {
+    matched = sscanf(buf, "%u.%u.%u.%u%c%u%c", &a, &b, &c, &d, &slash, &bits, &tail);
+    if (matched == 4) {
+        bits = 32;
+    } else if (matched != 6 || slash != '/' || bits > 32) {
         return false;
     }
-    return a <= 255 && b <= 255 && c <= 255 && d <= 255;
+    if (a > 255 || b > 255 || c > 255 || d > 255) {
+        return false;
+    }
+    if (address && address_len > 0 &&
+        snprintf(address, address_len, "%u.%u.%u.%u", a, b, c, d) < 0) {
+        return false;
+    }
+    if (prefix) {
+        *prefix = (int)bits;
+    }
+    return true;
+}
+
+bool wireguard_manager_valid_ipv4(const char *text)
+{
+    return wireguard_manager_split_ipv4(text, NULL, 0, NULL);
 }
 
 bool wireguard_manager_valid_key(const char *text)
@@ -262,17 +338,28 @@ static esp_err_t store_profile(const wg_profile_t *profile)
     nvs_handle_t handle;
     esp_err_t err;
 
+    char local_addr[WG_IP_STORE_LEN];
+    char peer_addr[WG_IP_STORE_LEN];
+    int local_prefix = 32;
+    int peer_prefix = 32;
+
+    if (!wireguard_manager_split_ipv4(profile->local_ip, local_addr, sizeof(local_addr), &local_prefix) ||
+        !wireguard_manager_split_ipv4(profile->peer_ip, peer_addr, sizeof(peer_addr), &peer_prefix)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     memset(&store, 0, sizeof(store));
     store.magic = WG_STORE_MAGIC;
     store.version = WG_STORE_VERSION;
     store.auto_connect = profile->auto_connect ? 1 : 0;
     store.port = profile->port;
     store.keepalive_sec = profile->keepalive_sec;
+    store.local_prefix_code = prefix_to_code((unsigned)local_prefix);
+    store.peer_prefix_code = prefix_to_code((unsigned)peer_prefix);
     strlcpy(store.endpoint, profile->endpoint, sizeof(store.endpoint));
     strlcpy(store.peer_public_key, profile->peer_public_key, sizeof(store.peer_public_key));
-    strlcpy(store.local_ip, profile->local_ip, sizeof(store.local_ip));
-    strlcpy(store.peer_ip, profile->peer_ip, sizeof(store.peer_ip));
-    strlcpy(store.netmask, "255.255.255.255", sizeof(store.netmask));
+    strlcpy(store.local_ip, local_addr, sizeof(store.local_ip));
+    strlcpy(store.peer_ip, peer_addr, sizeof(store.peer_ip));
+    ipv4_prefix_to_mask((unsigned)local_prefix, store.netmask, sizeof(store.netmask));
 
     memset(plain, 0, sizeof(plain));
     strlcpy((char *)plain, profile->private_key, sizeof(plain));
@@ -370,6 +457,8 @@ static esp_err_t load_profile(wg_profile_t *out)
                         store.peer_ip,
                         store.keepalive_sec,
                         store.auto_connect);
+    format_ip_prefix(out->local_ip, sizeof(out->local_ip), store.local_ip, store.local_prefix_code);
+    format_ip_prefix(out->peer_ip, sizeof(out->peer_ip), store.peer_ip, store.peer_prefix_code);
     memset(plain, 0, sizeof(plain));
 
     if (store.version == WG_STORE_VERSION && store.has_psk) {
@@ -475,8 +564,16 @@ static esp_err_t connect_now(void)
     strlcpy(s_preshared_key, s_profile.preshared_key, sizeof(s_preshared_key));
     strlcpy(s_public_key, s_profile.peer_public_key, sizeof(s_public_key));
     strlcpy(s_endpoint, s_profile.endpoint, sizeof(s_endpoint));
-    strlcpy(s_local_ip, s_profile.local_ip, sizeof(s_local_ip));
-    strlcpy(s_netmask, "255.255.255.255", sizeof(s_netmask));
+    {
+        int local_prefix = 32;
+        if (!wireguard_manager_split_ipv4(s_profile.local_ip, s_local_ip, sizeof(s_local_ip), &local_prefix)) {
+            memset(s_private_key, 0, sizeof(s_private_key));
+            memset(s_preshared_key, 0, sizeof(s_preshared_key));
+            xSemaphoreGive(s_lock);
+            return ESP_ERR_INVALID_ARG;
+        }
+        ipv4_prefix_to_mask((unsigned)local_prefix, s_netmask, sizeof(s_netmask));
+    }
     s_port = s_profile.port;
     s_keepalive = s_profile.keepalive_sec;
     xSemaphoreGive(s_lock);

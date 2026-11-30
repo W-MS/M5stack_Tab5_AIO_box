@@ -20,16 +20,23 @@ extern "C" {
 #define SERVER_TUNNEL_NONE 0
 #define SERVER_TUNNEL_WG   1
 
+#define SERVER_AUTH_PASSWORD       0
+#define SERVER_AUTH_KEY            1
+#define SERVER_AUTH_KEY_PASSPHRASE 2
+#define SERVER_KEY_PATH_LEN        160
+
 /** 服务器连接条目 */
 typedef struct {
     char     name[32];       /**< 显示名称 */
     char     host[64];       /**< 主机名或 IP */
     uint16_t port;           /**< SSH 端口（默认 22） */
     char     username[32];   /**< 登录用户名 */
-    char     password[64];   /**< 登录密码 */
+    char     password[64];   /**< 登录密码，或加密私钥的解密密码 */
     char     auto_cmd[128];  /**< 连接后自动执行的命令（如 "btop"） */
     uint8_t  icon_id;        /**< UI icon index */
     uint8_t  tunnel;         /**< SERVER_TUNNEL_NONE or SERVER_TUNNEL_WG */
+    uint8_t  auth;           /**< SERVER_AUTH_PASSWORD, KEY, or KEY_PASSPHRASE */
+    char     key_path[SERVER_KEY_PATH_LEN]; /**< /sdcard or /usb0 private key */
 } server_entry_t;
 
 /**
