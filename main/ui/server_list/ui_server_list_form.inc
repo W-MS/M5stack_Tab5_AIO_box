@@ -559,21 +559,26 @@ static void style_tunnel_button(lv_obj_t *btn, bool selected)
 
 static void select_server_tunnel(uint8_t tunnel)
 {
-    s_form.tunnel = tunnel == SERVER_TUNNEL_WG ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE;
-    style_tunnel_button(s_form.tunnel_none_btn, s_form.tunnel == SERVER_TUNNEL_NONE);
-    style_tunnel_button(s_form.tunnel_wg_btn, s_form.tunnel == SERVER_TUNNEL_WG);
+    if (tunnel > SERVER_WG_SLOT_COUNT) {
+        tunnel = SERVER_TUNNEL_NONE;
+    }
+    s_form.tunnel = tunnel;
+    if (s_form.tunnel_dd) {
+        lv_dropdown_set_selected(s_form.tunnel_dd, tunnel);
+    }
 }
 
-static void on_tunnel_none(lv_event_t *e)
+static void on_tunnel_changed(lv_event_t *e)
 {
-    (void)e;
-    select_server_tunnel(SERVER_TUNNEL_NONE);
-}
+    lv_obj_t *dd = lv_event_get_target(e);
+    uint32_t selected;
 
-static void on_tunnel_wg(lv_event_t *e)
-{
     (void)e;
-    select_server_tunnel(SERVER_TUNNEL_WG);
+    if (!dd) {
+        return;
+    }
+    selected = lv_dropdown_get_selected(dd);
+    s_form.tunnel = selected <= SERVER_WG_SLOT_COUNT ? (uint8_t)selected : SERVER_TUNNEL_NONE;
 }
 
 #include <dirent.h>
@@ -877,7 +882,7 @@ static void on_form_save(lv_event_t *e)
     strlcpy(entry.auto_cmd, lv_textarea_get_text(s_form.cmd_ta), sizeof(entry.auto_cmd));
     entry.port = (uint16_t)atoi(lv_textarea_get_text(s_form.port_ta));
     entry.icon_id = s_selected_icon_id;
-    entry.tunnel = s_form.tunnel == SERVER_TUNNEL_WG ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE;
+    entry.tunnel = s_form.tunnel <= SERVER_WG_SLOT_COUNT ? s_form.tunnel : SERVER_TUNNEL_NONE;
     entry.auth = s_form.auth;
     strlcpy(entry.key_path, s_form.key_path, sizeof(entry.key_path));
     if ((entry.auth == SERVER_AUTH_KEY || entry.auth == SERVER_AUTH_KEY_PASSPHRASE) &&
@@ -1029,7 +1034,6 @@ static void show_server_form(int edit_index)
     {
         lv_obj_t *tunnel_box = lv_obj_create(row);
         lv_obj_t *tunnel_title;
-        lv_obj_t *tunnel_buttons;
 
         lv_obj_set_width(tunnel_box, LV_PCT(100));
         lv_obj_set_height(tunnel_box, LV_SIZE_CONTENT);
@@ -1045,18 +1049,16 @@ static void show_server_form(int edit_index)
         lv_obj_set_style_text_font(tunnel_title, &APP_FONT, 0);
         lv_obj_set_style_text_color(tunnel_title, THEME_TEXT_SECONDARY, 0);
 
-        tunnel_buttons = lv_obj_create(tunnel_box);
-        lv_obj_set_width(tunnel_buttons, LV_SIZE_CONTENT);
-        lv_obj_set_height(tunnel_buttons, 48);
-        lv_obj_set_style_bg_opa(tunnel_buttons, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_opa(tunnel_buttons, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_pad_all(tunnel_buttons, 0, 0);
-        lv_obj_set_style_pad_column(tunnel_buttons, 8, 0);
-        lv_obj_set_flex_flow(tunnel_buttons, LV_FLEX_FLOW_ROW);
-        lv_obj_clear_flag(tunnel_buttons, LV_OBJ_FLAG_SCROLLABLE);
-        s_form.tunnel_none_btn = make_tunnel_button(tunnel_buttons, "无", on_tunnel_none);
-        s_form.tunnel_wg_btn = make_tunnel_button(tunnel_buttons, "WG", on_tunnel_wg);
-
+        s_form.tunnel_dd = lv_dropdown_create(tunnel_box);
+        lv_dropdown_set_options(s_form.tunnel_dd, "无\nwg0\nwg1\nwg2\nwg3\nwg4\nwg5\nwg6\nwg7");
+        lv_dropdown_set_selected(s_form.tunnel_dd, 0);
+        lv_obj_set_width(s_form.tunnel_dd, 220);
+        lv_obj_set_height(s_form.tunnel_dd, 48);
+        lv_obj_set_style_text_font(s_form.tunnel_dd, &APP_FONT, LV_PART_MAIN);
+        if (lv_dropdown_get_list(s_form.tunnel_dd)) {
+            lv_obj_set_style_text_font(lv_dropdown_get_list(s_form.tunnel_dd), &APP_FONT, LV_PART_MAIN);
+        }
+        lv_obj_add_event_cb(s_form.tunnel_dd, on_tunnel_changed, LV_EVENT_VALUE_CHANGED, NULL);
         select_server_tunnel(SERVER_TUNNEL_NONE);
     }
 

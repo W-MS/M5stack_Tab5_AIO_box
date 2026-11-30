@@ -46,6 +46,8 @@ static lv_timer_t *s_hw_timer;
 static bool s_hw_present;
 static bool s_io_export;
 static uint32_t s_hint_hold_until;
+static int s_edit_slot;
+static lv_obj_t *s_slot_btns[WG_SLOT_COUNT];
 
 enum {
     FIELD_ENDPOINT = 0,
@@ -115,7 +117,7 @@ static void sync_link_button(wg_state_t state)
         return;
     }
     label = lv_obj_get_child(s_link_btn, 0);
-    live = session_busy(state);
+    live = session_busy(state) && wireguard_manager_active_slot() == s_edit_slot;
     if (label) {
         lv_label_set_text(label, TRS(live ? "断开" : "连接"));
     }
@@ -132,16 +134,30 @@ static void refresh_status(void)
         return;
     }
     wireguard_manager_get_status(&status);
+    for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+        if (!s_slot_btns[i]) {
+            continue;
+        }
+        lv_obj_set_style_bg_color(s_slot_btns[i],
+                                  i == s_edit_slot ? COLOR_PRIMARY : COLOR_MUTED, 0);
+    }
     sync_link_button(status.state);
     if (s_hint_hold_until != 0 && (int32_t)(s_hint_hold_until - lv_tick_get()) > 0) {
         return;
     }
-    wireguard_manager_format_heartbeat(&status, heartbeat, sizeof(heartbeat));
-    snprintf(line, sizeof(line), "%s · %s", state_name(status.state), heartbeat);
+    if (status.slot == s_edit_slot) {
+        wireguard_manager_format_heartbeat(&status, heartbeat, sizeof(heartbeat));
+        snprintf(line, sizeof(line), "wg%d · %s · %s", s_edit_slot, state_name(status.state), heartbeat);
+    } else if (status.slot >= 0 && session_busy(status.state)) {
+        snprintf(line, sizeof(line), "wg%d 未连接 · 当前隧道是 wg%d", s_edit_slot, status.slot);
+    } else {
+        snprintf(line, sizeof(line), "wg%d · %s", s_edit_slot,
+                 wireguard_manager_slot_configured(s_edit_slot) ? "未连接" : "未配置");
+    }
     lv_label_set_text(s_hint, line);
-    if (status.state == WG_STATE_UP) {
+    if (status.slot == s_edit_slot && status.state == WG_STATE_UP) {
         lv_obj_set_style_text_color(s_hint, lv_color_hex(0x4ADE80), 0);
-    } else if (status.state == WG_STATE_FAILED) {
+    } else if (status.slot == s_edit_slot && status.state == WG_STATE_FAILED) {
         lv_obj_set_style_text_color(s_hint, lv_color_hex(0xF87171), 0);
     } else {
         lv_obj_set_style_text_color(s_hint, COLOR_TEXT_SUB, 0);
@@ -303,11 +319,11 @@ static void on_save_only(lv_event_t *e)
     if (!read_form(&profile)) {
         return;
     }
-    if (wireguard_manager_get_profile(&saved) == ESP_OK) {
+    if (wireguard_manager_get_slot(s_edit_slot, &saved) == ESP_OK) {
         profile.auto_connect = saved.auto_connect;
         memset(&saved, 0, sizeof(saved));
     }
-    err = wireguard_manager_save(&profile, false);
+    err = wireguard_manager_save_slot(s_edit_slot, &profile, false);
     memset(&profile, 0, sizeof(profile));
     if (err != ESP_OK) {
         set_hint("请检查服务器、密钥和双方 IP", lv_color_hex(0xF87171));
@@ -324,7 +340,7 @@ static void on_link(lv_event_t *e)
 
     (void)e;
     wireguard_manager_get_status(&status);
-    if (session_busy(status.state)) {
+    if (session_busy(status.state) && status.slot == s_edit_slot) {
         wireguard_manager_disconnect();
         set_hint("已断开", COLOR_TEXT_SUB);
         sync_link_button(WG_STATE_IDLE);
@@ -334,7 +350,7 @@ static void on_link(lv_event_t *e)
         return;
     }
     profile.auto_connect = true;
-    err = wireguard_manager_save(&profile, true);
+    err = wireguard_manager_save_slot(s_edit_slot, &profile, true);
     memset(&profile, 0, sizeof(profile));
     if (err != ESP_OK) {
         set_hint("请检查服务器、密钥和双方 IP", lv_color_hex(0xF87171));
@@ -374,7 +390,7 @@ static void on_io_target(lv_event_t *e)
         err = wireguard_manager_export_profile(&profile, path, message, sizeof(message));
         memset(&profile, 0, sizeof(profile));
     } else {
-        err = wireguard_manager_import_file(path, message, sizeof(message));
+        err = wireguard_manager_import_file(path, s_edit_slot, message, sizeof(message));
         if (err == ESP_OK) {
             load_saved_profile();
         }
@@ -693,9 +709,15 @@ static void load_saved_profile(void)
     char port[8];
     char keep[8];
 
+    lv_textarea_set_text(s_fields[FIELD_ENDPOINT], "");
+    lv_textarea_set_text(s_fields[FIELD_PEER_KEY], "");
+    lv_textarea_set_text(s_fields[FIELD_PSK], "");
+    lv_textarea_set_text(s_fields[FIELD_PRIVATE_KEY], "");
+    lv_textarea_set_text(s_fields[FIELD_LOCAL_IP], "");
+    lv_textarea_set_text(s_fields[FIELD_PEER_IP], "");
     lv_textarea_set_text(s_fields[FIELD_PORT], "51820");
     lv_textarea_set_text(s_fields[FIELD_KEEPALIVE], "25");
-    if (wireguard_manager_get_profile(&profile) != ESP_OK) {
+    if (wireguard_manager_get_slot(s_edit_slot, &profile) != ESP_OK) {
         refresh_public_key();
         return;
     }
@@ -713,8 +735,23 @@ static void load_saved_profile(void)
     refresh_public_key();
 }
 
+static void on_slot(lv_event_t *event)
+{
+    int slot = (int)(uintptr_t)lv_event_get_user_data(event);
+
+    if (slot < 0 || slot >= WG_SLOT_COUNT || slot == s_edit_slot) {
+        return;
+    }
+    s_edit_slot = slot;
+    s_hint_hold_until = 0;
+    load_saved_profile();
+    refresh_status();
+}
+
 void ui_wireguard_create(lv_obj_t *parent)
 {
+    lv_obj_t *nav;
+    lv_obj_t *body;
     lv_obj_t *header;
     lv_obj_t *title;
     lv_obj_t *close_btn;
@@ -763,13 +800,43 @@ void ui_wireguard_create(lv_obj_t *parent)
     lv_obj_set_style_border_width(s_panel, 1, 0);
     lv_obj_set_style_radius(s_panel, 18, 0);
     lv_obj_set_style_pad_all(s_panel, 16, 0);
-    lv_obj_set_style_pad_row(s_panel, 10, 0);
-    lv_obj_set_flex_flow(s_panel, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(s_panel, 12, 0);
+    lv_obj_set_flex_flow(s_panel, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_clear_flag(s_panel, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_panel, LV_OBJ_FLAG_CLICKABLE);
 
-    header = lv_obj_create(s_panel);
+    nav = lv_obj_create(s_panel);
+    lv_obj_set_width(nav, 108);
+    lv_obj_set_height(nav, LV_PCT(100));
+    lv_obj_set_style_bg_opa(nav, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(nav, 0, 0);
+    lv_obj_set_style_pad_all(nav, 0, 0);
+    lv_obj_set_style_pad_row(nav, 8, 0);
+    lv_obj_set_flex_flow(nav, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(nav, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_flag(nav, LV_OBJ_FLAG_CLICKABLE);
+    for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+        char name[8];
+        snprintf(name, sizeof(name), "wg%d", i);
+        s_slot_btns[i] = make_button(nav, name, COLOR_MUTED, NULL);
+        lv_obj_set_width(s_slot_btns[i], 96);
+        lv_obj_set_height(s_slot_btns[i], 44);
+        lv_obj_add_event_cb(s_slot_btns[i], on_slot, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+    }
+
+    body = lv_obj_create(s_panel);
+    lv_obj_set_height(body, LV_PCT(100));
+    lv_obj_set_flex_grow(body, 1);
+    lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(body, 0, 0);
+    lv_obj_set_style_pad_all(body, 0, 0);
+    lv_obj_set_style_pad_row(body, 10, 0);
+    lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_flag(body, LV_OBJ_FLAG_CLICKABLE);
+
+    header = lv_obj_create(body);
     lv_obj_set_width(header, LV_PCT(100));
     lv_obj_set_height(header, 48);
     lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
@@ -787,13 +854,13 @@ void ui_wireguard_create(lv_obj_t *parent)
     close_btn = make_button(header, "关闭", COLOR_MUTED, on_close);
     lv_obj_set_width(close_btn, 96);
 
-    s_hint = lv_label_create(s_panel);
+    s_hint = lv_label_create(body);
     lv_obj_set_width(s_hint, LV_PCT(100));
     lv_label_set_long_mode(s_hint, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(s_hint, &APP_FONT, 0);
     lv_obj_set_style_text_color(s_hint, COLOR_TEXT_SUB, 0);
 
-    s_scroll = lv_obj_create(s_panel);
+    s_scroll = lv_obj_create(body);
     lv_obj_set_width(s_scroll, LV_PCT(100));
     lv_obj_set_flex_grow(s_scroll, 1);
     lv_obj_set_style_bg_color(s_scroll, COLOR_BG, 0);
@@ -850,7 +917,7 @@ void ui_wireguard_create(lv_obj_t *parent)
     lv_textarea_set_placeholder_text(s_fields[FIELD_PEER_IP], "10.0.0.2");
     s_fields[FIELD_KEEPALIVE] = make_field(s_scroll, "心跳(秒)", "0123456789", 5, true);
 
-    actions = lv_obj_create(s_panel);
+    actions = lv_obj_create(body);
     lv_obj_set_width(actions, LV_PCT(100));
     lv_obj_set_height(actions, 52);
     lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, 0);

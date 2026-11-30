@@ -118,6 +118,8 @@ static void close_transient_overlays(void)
     close_delete_overlay();
     close_info_overlay();
     close_power_overlay();
+    close_ai_settings();
+    close_wg_wait_dialog();
 }
 
 static void reset_form_state(void)

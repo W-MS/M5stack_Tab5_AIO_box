@@ -4,7 +4,6 @@ static void create_empty_state(void)
     lv_obj_t *icon_wrap;
     lv_obj_t *icon;
     lv_obj_t *title;
-    lv_obj_t *hint;
 
     lv_obj_set_flex_flow(s_list_grid, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_list_grid, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -33,14 +32,6 @@ static void create_empty_state(void)
     lv_label_set_text(title, TRS("还没有服务器"));
     lv_obj_set_style_text_font(title, &APP_FONT, 0);
     lv_obj_set_style_text_color(title, THEME_TEXT_PRIMARY, 0);
-
-    hint = lv_label_create(panel);
-    lv_obj_set_width(hint, LV_PCT(100));
-    lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(hint, TRS("点击右上角添加按钮，创建第一台服务器。"));
-    lv_obj_set_style_text_font(hint, &APP_FONT, 0);
-    lv_obj_set_style_text_color(hint, THEME_TEXT_SECONDARY, 0);
-    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
 }
 
 static void create_server_card(int index, const server_entry_t *entry)
@@ -88,8 +79,13 @@ static void create_server_card(int index, const server_entry_t *entry)
     lv_obj_align(name, LV_ALIGN_TOP_LEFT, 78, 2);
 
     format_host_port(host_text, sizeof(host_text), entry->host, entry->port);
-    if (entry->tunnel == SERVER_TUNNEL_WG) {
-        strlcat(host_text, " · WG", sizeof(host_text));
+    {
+        int wg_slot = server_tunnel_wg_slot(entry->tunnel);
+        if (wg_slot >= 0) {
+            char mark[16];
+            snprintf(mark, sizeof(mark), " · wg%d", wg_slot);
+            strlcat(host_text, mark, sizeof(host_text));
+        }
     }
     host = lv_label_create(card);
     lv_obj_set_width(host, s_card_w - 150);
@@ -269,6 +265,10 @@ static void on_ipv6_chip_click(lv_event_t *e)
 static void on_settings_click(lv_event_t *e)
 {
     (void)e;
+    if (s_home_tab == 1) {
+        show_ai_settings();
+        return;
+    }
     ui_settings_create(lv_scr_act());
 }
 
@@ -474,7 +474,18 @@ static void update_wifi_label(void)
         lv_obj_set_style_text_color(s_wg_label, wg_text_color, 0);
         lv_obj_set_style_bg_color(s_wg_chip, wg_bg, 0);
         lv_obj_set_style_border_color(s_wg_chip, wg_border, 0);
-        update_ip_chip(s_wg_ip_chip, s_wg_ip_label, "wg-ip", wg.peer_up);
+        {
+            char wg_name[8];
+            const char *wg_label = "wg";
+            bool live = wg.slot >= 0 && wg.slot < WG_SLOT_COUNT &&
+                        (wg.state == WG_STATE_UP || wg.state == WG_STATE_CONNECTING ||
+                         wg.state == WG_STATE_WAITING_TIME || wg.state == WG_STATE_FAILED);
+            if (live) {
+                snprintf(wg_name, sizeof(wg_name), "wg%d", wg.slot);
+                wg_label = wg_name;
+            }
+            update_ip_chip(s_wg_ip_chip, s_wg_ip_label, wg_label, wg.state == WG_STATE_UP && wg.peer_up);
+        }
         update_wg_info_dialog();
     }
 }
@@ -513,8 +524,6 @@ void ui_server_list_create(lv_obj_t *parent)
 {
     lv_obj_t *topbar;
     lv_obj_t *title_wrap;
-    lv_obj_t *title;
-    lv_obj_t *btn_add;
     lv_obj_t *btn_settings;
     lv_obj_t *status_spacer;
 
@@ -562,10 +571,14 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_add_flag(title_wrap, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(title_wrap, on_title_screensaver_click, LV_EVENT_CLICKED, NULL);
 
-    title = lv_label_create(title_wrap);
-    lv_label_set_text(title, TRS("SSH 服务器"));
-    lv_obj_set_style_text_font(title, &APP_FONT, 0);
-    lv_obj_set_style_text_color(title, THEME_TEXT_PRIMARY, 0);
+    s_tab_ssh = create_button(title_wrap, "SSH 服务器", &s_style_primary_btn, &s_style_primary_btn_pressed);
+    lv_obj_null_on_delete(&s_tab_ssh);
+    lv_obj_set_size(s_tab_ssh, 168, 48);
+    lv_obj_add_event_cb(s_tab_ssh, on_home_tab, LV_EVENT_CLICKED, (void *)(uintptr_t)0);
+    s_tab_ai = create_button(title_wrap, "AI 对话", &s_style_secondary_btn, &s_style_secondary_btn_pressed);
+    lv_obj_null_on_delete(&s_tab_ai);
+    lv_obj_set_size(s_tab_ai, 148, 48);
+    lv_obj_add_event_cb(s_tab_ai, on_home_tab, LV_EVENT_CLICKED, (void *)(uintptr_t)1);
 
     s_summary_label = lv_label_create(title_wrap);
     lv_obj_null_on_delete(&s_summary_label);
@@ -655,9 +668,10 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_wifi_label, &APP_FONT, 0);
     lv_obj_center(s_wifi_label);
 
-    btn_add = create_button(topbar, LV_SYMBOL_PLUS " 添加", &s_style_primary_btn, &s_style_primary_btn_pressed);
-    lv_obj_set_size(btn_add, 154, 48);
-    lv_obj_add_event_cb(btn_add, on_add_click, LV_EVENT_CLICKED, NULL);
+    s_add_button = create_button(topbar, LV_SYMBOL_PLUS " 添加", &s_style_primary_btn, &s_style_primary_btn_pressed);
+    lv_obj_null_on_delete(&s_add_button);
+    lv_obj_set_size(s_add_button, 154, 48);
+    lv_obj_add_event_cb(s_add_button, on_add_click, LV_EVENT_CLICKED, NULL);
 
     s_statusbar_bottom = lv_obj_create(s_root);
     lv_obj_null_on_delete(&s_statusbar_bottom);
@@ -705,16 +719,28 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(status_spacer, 0, 0);
     lv_obj_clear_flag(status_spacer, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_ipv4_chip = create_status_chip(s_statusbar_bottom, "IPv4", &s_ipv4_label);
+    s_net_chip_row = lv_obj_create(s_statusbar_bottom);
+    lv_obj_null_on_delete(&s_net_chip_row);
+    lv_obj_set_size(s_net_chip_row, LV_SIZE_CONTENT, 46);
+    lv_obj_set_style_bg_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(s_net_chip_row, 0, 0);
+    lv_obj_set_style_pad_column(s_net_chip_row, 4, 0);
+    lv_obj_set_flex_flow(s_net_chip_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_net_chip_row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(s_net_chip_row, LV_OBJ_FLAG_SCROLLABLE);
+    s_ipv4_chip = create_status_chip(s_net_chip_row, "IPv4", &s_ipv4_label);
+    lv_obj_set_width(s_ipv4_chip, 84);
     lv_obj_null_on_delete(&s_ipv4_chip);
     lv_obj_add_flag(s_ipv4_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_ipv4_chip, on_ipv4_chip_click, LV_EVENT_CLICKED, NULL);
-    s_ipv6_chip = create_status_chip(s_statusbar_bottom, "IPv6", &s_ipv6_label);
+    s_ipv6_chip = create_status_chip(s_net_chip_row, "IPv6", &s_ipv6_label);
+    lv_obj_set_width(s_ipv6_chip, 84);
     lv_obj_null_on_delete(&s_ipv6_chip);
     lv_obj_add_flag(s_ipv6_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_ipv6_chip, on_ipv6_chip_click, LV_EVENT_CLICKED, NULL);
-    s_wg_ip_chip = create_status_chip(s_statusbar_bottom, "wg-ip", &s_wg_ip_label);
-    lv_obj_set_width(s_wg_ip_chip, 132);
+    s_wg_ip_chip = create_status_chip(s_net_chip_row, "wg", &s_wg_ip_label);
+    lv_obj_set_width(s_wg_ip_chip, 64);
     lv_obj_null_on_delete(&s_wg_ip_chip);
     lv_obj_add_flag(s_wg_ip_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_wg_ip_chip, on_wg_ip_chip_click, LV_EVENT_CLICKED, NULL);
@@ -745,7 +771,9 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_set_flex_align(s_list_grid, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_clear_flag(s_list_grid, LV_OBJ_FLAG_SCROLLABLE);
 
+    ai_panel_create();
     layout_main_screen();
+    apply_home_tab(0);
     refresh_list();
     refresh_session_buttons();
     update_wifi_label();

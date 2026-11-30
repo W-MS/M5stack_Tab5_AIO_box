@@ -25,6 +25,7 @@
 #include "ui/ui_audio_background.h"
 #include "ui/ui_language_select.h"
 #include "wifi_manager.h"
+#include "ai/ai_chat.h"
 #include "wireguard_manager.h"
 #include "ui/ui_server_list.h"
 
@@ -94,6 +95,9 @@ static void boot_background_task(void *arg)
     mem_diag_checkpoint("after wifi_manager_init");
     if (wireguard_manager_init() != ESP_OK) {
         ESP_LOGW(TAG, "WireGuard manager init failed");
+    }
+    if (ai_chat_init() != ESP_OK) {
+        ESP_LOGW(TAG, "AI chat init failed");
     }
     mem_diag_checkpoint("after wireguard_manager_init");
     wifi_manager_set_cb(on_wifi_state_for_time_sync, NULL);

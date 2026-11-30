@@ -187,6 +187,12 @@ static const webfm_page_text_t s_webfm_page_texts[] = {
     {"选择密钥文件", "選擇金鑰檔案", "Choose key file"},
     {"密钥解密密码", "金鑰解密密碼", "Key passphrase"},
     {"密钥路径无效", "金鑰路徑無效", "Key path is invalid"},
+    {"配置槽", "設定槽", "Profile"},
+    {"无隧道", "無隧道", "No tunnel"},
+    {"AI 对话", "AI 對話", "AI chat"},
+    {"API 地址", "API 位址", "API endpoint"},
+    {"模型", "模型", "Model"},
+    {"默认是 deepseek-flash，可以改成其他模型。", "預設是 deepseek-flash，可以改成其他模型。", "The default model is deepseek-flash and can be changed."},
 };
 
 static const char *webfm_page_translation(const webfm_page_text_t *text)

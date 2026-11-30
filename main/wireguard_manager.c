@@ -96,6 +96,10 @@ static bool s_cancel;
 static bool s_session_open;
 static bool s_platform_ready;
 static wg_profile_t s_profile;
+static wg_profile_t s_slots[WG_SLOT_COUNT];
+static bool s_slot_ok[WG_SLOT_COUNT];
+static int s_active_slot = -1;
+static int s_prefer_slot = -1;
 static bool s_configured;
 static wg_status_t s_status;
 static char s_private_key[WG_KEY_LEN];
@@ -112,7 +116,14 @@ static wireguard_ctx_t s_wg_ctx;
 static void status_set_locked(wg_state_t state, const char *detail)
 {
     s_status.state = state;
-    s_status.configured = s_configured;
+    s_status.configured = false;
+    for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+        if (s_slot_ok[i]) {
+            s_status.configured = true;
+            break;
+        }
+    }
+    s_status.slot = (int8_t)s_active_slot;
     s_status.peer_up = (state == WG_STATE_UP);
     strlcpy(s_status.local_ip, s_profile.local_ip, sizeof(s_status.local_ip));
     strlcpy(s_status.peer_ip, s_profile.peer_ip, sizeof(s_status.peer_ip));
@@ -329,7 +340,27 @@ static void fill_profile_common(wg_profile_t *out,
     out->auto_connect = auto_connect != 0;
 }
 
-static esp_err_t store_profile(const wg_profile_t *profile)
+static bool wg_slot_index_ok(int slot)
+{
+    return slot >= 0 && slot < WG_SLOT_COUNT;
+}
+
+static void wg_slot_key(int slot, char *out, size_t out_len)
+{
+    snprintf(out, out_len, "wg%d", slot);
+}
+
+static bool any_wg_slot(void)
+{
+    for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+        if (s_slot_ok[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static esp_err_t store_profile_key(const wg_profile_t *profile, const char *nvs_key)
 {
     wg_store_t store;
     uint8_t plain[PASSWORD_CRYPTO_MAX_DATA_LEN];
@@ -384,7 +415,7 @@ static esp_err_t store_profile(const wg_profile_t *profile)
         memset(&store, 0, sizeof(store));
         return err;
     }
-    err = nvs_set_blob(handle, WG_NVS_KEY, &store, sizeof(store));
+    err = nvs_set_blob(handle, nvs_key, &store, sizeof(store));
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }
@@ -393,7 +424,7 @@ static esp_err_t store_profile(const wg_profile_t *profile)
     return err;
 }
 
-static esp_err_t load_profile(wg_profile_t *out)
+static esp_err_t load_profile_key(wg_profile_t *out, const char *nvs_key)
 {
     wg_store_t store;
     uint8_t plain[PASSWORD_CRYPTO_MAX_DATA_LEN];
@@ -411,7 +442,7 @@ static esp_err_t load_profile(wg_profile_t *out)
     if (err != ESP_OK) {
         return err;
     }
-    err = nvs_get_blob(handle, WG_NVS_KEY, NULL, &blob_len);
+    err = nvs_get_blob(handle, nvs_key, NULL, &blob_len);
     if (err != ESP_OK) {
         nvs_close(handle);
         return err == ESP_ERR_NVS_NOT_FOUND ? ESP_ERR_NOT_FOUND : err;
@@ -421,7 +452,7 @@ static esp_err_t load_profile(wg_profile_t *out)
         return ESP_ERR_INVALID_VERSION;
     }
     memset(&store, 0, sizeof(store));
-    err = nvs_get_blob(handle, WG_NVS_KEY, &store, &blob_len);
+    err = nvs_get_blob(handle, nvs_key, &store, &blob_len);
     nvs_close(handle);
     if (err != ESP_OK) {
         return err;
@@ -654,7 +685,7 @@ static void worker(void *arg)
             s_cancel = true;
             close_session();
             xSemaphoreTake(s_lock, portMAX_DELAY);
-            status_set_locked(s_configured ? WG_STATE_IDLE : WG_STATE_UNCONFIGURED, "已断开");
+            status_set_locked(any_wg_slot() ? WG_STATE_IDLE : WG_STATE_UNCONFIGURED, "已断开");
             s_status.rx_age_s = WG_AGE_NEVER;
             s_status.tx_age_s = WG_AGE_NEVER;
             s_status.handshake_age_s = WG_AGE_NEVER;
@@ -674,9 +705,35 @@ static void worker(void *arg)
     }
 }
 
+static void load_all_slots_locked(void)
+{
+    char key[8];
+    wg_profile_t loaded;
+
+    for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+        wg_slot_key(i, key, sizeof(key));
+        memset(&loaded, 0, sizeof(loaded));
+        if (load_profile_key(&loaded, key) == ESP_OK) {
+            s_slots[i] = loaded;
+            s_slot_ok[i] = true;
+        } else {
+            memset(&s_slots[i], 0, sizeof(s_slots[i]));
+            s_slot_ok[i] = false;
+        }
+    }
+    memset(&loaded, 0, sizeof(loaded));
+    if (!s_slot_ok[0] && load_profile_key(&loaded, WG_NVS_KEY) == ESP_OK) {
+        char migrated[8];
+        s_slots[0] = loaded;
+        s_slot_ok[0] = true;
+        wg_slot_key(0, migrated, sizeof(migrated));
+        (void)store_profile_key(&loaded, migrated);
+    }
+    memset(&loaded, 0, sizeof(loaded));
+}
+
 esp_err_t wireguard_manager_init(void)
 {
-    wg_profile_t loaded;
     esp_err_t err;
 
     if (s_started) {
@@ -692,25 +749,27 @@ esp_err_t wireguard_manager_init(void)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "password crypto init: %s", esp_err_to_name(err));
     }
-    err = load_profile(&loaded);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     memset(&s_status, 0, sizeof(s_status));
     s_status.rx_age_s = WG_AGE_NEVER;
     s_status.tx_age_s = WG_AGE_NEVER;
     s_status.handshake_age_s = WG_AGE_NEVER;
-    if (err == ESP_OK) {
-        s_profile = loaded;
-        s_configured = true;
-        status_set_locked(WG_STATE_IDLE, "已保存");
-    } else {
-        s_configured = false;
-        status_set_locked(WG_STATE_UNCONFIGURED, "未配置");
-        if (err != ESP_ERR_NOT_FOUND) {
-            ESP_LOGW(TAG, "load profile: %s", esp_err_to_name(err));
+    s_active_slot = -1;
+    s_prefer_slot = -1;
+    load_all_slots_locked();
+    s_configured = false;
+    for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+        if (s_slot_ok[i] && s_slots[i].auto_connect) {
+            s_prefer_slot = i;
+            s_active_slot = i;
+            s_profile = s_slots[i];
+            s_configured = true;
+            break;
         }
     }
+    status_set_locked(any_wg_slot() ? WG_STATE_IDLE : WG_STATE_UNCONFIGURED,
+                      any_wg_slot() ? "已保存" : "未配置");
     xSemaphoreGive(s_lock);
-    memset(&loaded, 0, sizeof(loaded));
 
     if (xTaskCreate(worker, "wg_mgr", WG_TASK_STACK, NULL, 4, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
@@ -729,27 +788,86 @@ void wireguard_manager_on_wifi(bool connected)
         enqueue(WG_CMD_DISCONNECT);
         return;
     }
-    if (s_configured && s_profile.auto_connect && !s_user_stopped) {
+    if (s_user_stopped) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int slot = s_prefer_slot;
+    if (!wg_slot_index_ok(slot) || !s_slot_ok[slot]) {
+        slot = -1;
+        for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+            if (s_slot_ok[i] && s_slots[i].auto_connect) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (wg_slot_index_ok(slot) && s_slot_ok[slot]) {
+        s_active_slot = slot;
+        s_prefer_slot = slot;
+        s_profile = s_slots[slot];
+        s_configured = true;
+    } else {
+        slot = -1;
+    }
+    xSemaphoreGive(s_lock);
+    if (slot >= 0) {
         enqueue(WG_CMD_CONNECT);
     }
 }
 
-esp_err_t wireguard_manager_get_profile(wg_profile_t *out)
+int wireguard_manager_slot_count(void)
 {
-    if (!out) {
+    return WG_SLOT_COUNT;
+}
+
+bool wireguard_manager_slot_configured(int slot)
+{
+    bool ok = false;
+
+    if (!wg_slot_index_ok(slot) || !s_lock) {
+        return false;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    ok = s_slot_ok[slot];
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+esp_err_t wireguard_manager_get_slot(int slot, wg_profile_t *out)
+{
+    if (!out || !wg_slot_index_ok(slot)) {
         return ESP_ERR_INVALID_ARG;
     }
     if (!s_lock) {
         return ESP_ERR_INVALID_STATE;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (!s_configured) {
+    if (!s_slot_ok[slot]) {
         xSemaphoreGive(s_lock);
         return ESP_ERR_NOT_FOUND;
     }
-    *out = s_profile;
+    *out = s_slots[slot];
     xSemaphoreGive(s_lock);
     return ESP_OK;
+}
+
+int wireguard_manager_active_slot(void)
+{
+    int slot = -1;
+
+    if (!s_lock) {
+        return -1;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    slot = s_active_slot;
+    xSemaphoreGive(s_lock);
+    return slot;
+}
+
+esp_err_t wireguard_manager_get_profile(wg_profile_t *out)
+{
+    return wireguard_manager_get_slot(0, out);
 }
 
 static esp_err_t normalize_profile(const wg_profile_t *profile, wg_profile_t *clean, bool connect)
@@ -767,28 +885,36 @@ static esp_err_t normalize_profile(const wg_profile_t *profile, wg_profile_t *cl
     return validate_profile(clean);
 }
 
-esp_err_t wireguard_manager_save(const wg_profile_t *profile, bool connect)
+esp_err_t wireguard_manager_save_slot(int slot, const wg_profile_t *profile, bool connect)
 {
     wg_profile_t clean;
+    char key[8];
     esp_err_t err;
 
-    if (!profile || !s_started) {
+    if (!profile || !s_started || !wg_slot_index_ok(slot)) {
         return ESP_ERR_INVALID_STATE;
     }
     err = normalize_profile(profile, &clean, connect);
     if (err != ESP_OK) {
         return err;
     }
-    err = store_profile(&clean);
+    wg_slot_key(slot, key, sizeof(key));
+    err = store_profile_key(&clean, key);
     if (err != ESP_OK) {
         memset(&clean, 0, sizeof(clean));
         return err;
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_profile = clean;
-    s_configured = true;
+    s_slots[slot] = clean;
+    s_slot_ok[slot] = true;
+    if (connect || slot == s_active_slot) {
+        s_profile = clean;
+        s_configured = true;
+    }
     if (connect) {
+        s_active_slot = slot;
+        s_prefer_slot = slot;
         s_user_stopped = false;
         s_cancel = false;
     }
@@ -803,6 +929,32 @@ esp_err_t wireguard_manager_save(const wg_profile_t *profile, bool connect)
     return ESP_OK;
 }
 
+esp_err_t wireguard_manager_connect_slot(int slot)
+{
+    if (!s_started || !wg_slot_index_ok(slot)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_slot_ok[slot]) {
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_NOT_FOUND;
+    }
+    s_profile = s_slots[slot];
+    s_configured = true;
+    s_active_slot = slot;
+    s_prefer_slot = slot;
+    s_user_stopped = false;
+    s_cancel = false;
+    xSemaphoreGive(s_lock);
+    enqueue(WG_CMD_CONNECT);
+    return ESP_OK;
+}
+
+esp_err_t wireguard_manager_save(const wg_profile_t *profile, bool connect)
+{
+    return wireguard_manager_save_slot(0, profile, connect);
+}
+
 esp_err_t wireguard_manager_save_and_connect(const wg_profile_t *profile)
 {
     return wireguard_manager_save(profile, true);
@@ -810,31 +962,34 @@ esp_err_t wireguard_manager_save_and_connect(const wg_profile_t *profile)
 
 esp_err_t wireguard_manager_reload(void)
 {
-    wg_profile_t loaded;
-    esp_err_t err;
-
     if (!s_started) {
         return ESP_ERR_INVALID_STATE;
     }
-    err = load_profile(&loaded);
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (err == ESP_OK) {
-        s_profile = loaded;
+    load_all_slots_locked();
+    if (wg_slot_index_ok(s_active_slot) && s_slot_ok[s_active_slot]) {
+        s_profile = s_slots[s_active_slot];
         s_configured = true;
-        if (!s_session_open) {
-            status_set_locked(WG_STATE_IDLE, "已保存");
-        }
-    } else if (err == ESP_ERR_NOT_FOUND) {
+    } else {
         memset(&s_profile, 0, sizeof(s_profile));
         s_configured = false;
-        if (!s_session_open) {
-            status_set_locked(WG_STATE_UNCONFIGURED, "未配置");
+        s_active_slot = -1;
+    }
+    if (!wg_slot_index_ok(s_prefer_slot) || !s_slot_ok[s_prefer_slot]) {
+        s_prefer_slot = -1;
+        for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+            if (s_slot_ok[i] && s_slots[i].auto_connect) {
+                s_prefer_slot = i;
+                break;
+            }
         }
-        err = ESP_OK;
+    }
+    if (!s_session_open) {
+        status_set_locked(any_wg_slot() ? WG_STATE_IDLE : WG_STATE_UNCONFIGURED,
+                          any_wg_slot() ? "已保存" : "未配置");
     }
     xSemaphoreGive(s_lock);
-    memset(&loaded, 0, sizeof(loaded));
-    return err;
+    return ESP_OK;
 }
 
 esp_err_t wireguard_manager_generate_preshared_key(char *out, size_t out_len)
@@ -953,7 +1108,7 @@ done:
     return err;
 }
 
-esp_err_t wireguard_manager_import_file(const char *path, char *message, size_t message_len)
+esp_err_t wireguard_manager_import_file(const char *path, int slot, char *message, size_t message_len)
 {
     FILE *file = NULL;
     char *text = NULL;
@@ -1037,12 +1192,18 @@ esp_err_t wireguard_manager_import_file(const char *path, char *message, size_t 
               cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "peer_ip")));
     cJSON_Delete(root);
 
-    if (wireguard_manager_get_profile(&existing) == ESP_OK) {
+    if (!wg_slot_index_ok(slot)) {
+        set_file_message(message, message_len, "导入路径无效");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (wireguard_manager_get_slot(slot, &existing) == ESP_OK) {
         profile.auto_connect = existing.auto_connect;
         memset(&existing, 0, sizeof(existing));
     }
-    (void)wireguard_manager_disconnect();
-    err = wireguard_manager_save(&profile, false);
+    if (wireguard_manager_active_slot() == slot) {
+        (void)wireguard_manager_disconnect();
+    }
+    err = wireguard_manager_save_slot(slot, &profile, false);
     memset(&profile, 0, sizeof(profile));
     if (err != ESP_OK) {
         set_file_message(message, message_len, "配置内容不完整或密钥无效");
@@ -1077,9 +1238,17 @@ esp_err_t wireguard_manager_clear(void)
 
     err = nvs_open(WG_NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err == ESP_OK) {
-        err = nvs_erase_key(handle, WG_NVS_KEY);
-        if (err == ESP_ERR_NVS_NOT_FOUND) {
-            err = ESP_OK;
+        char key[8];
+        esp_err_t erased = nvs_erase_key(handle, WG_NVS_KEY);
+        if (erased != ESP_OK && erased != ESP_ERR_NVS_NOT_FOUND) {
+            err = erased;
+        }
+        for (int i = 0; i < WG_SLOT_COUNT && err == ESP_OK; ++i) {
+            wg_slot_key(i, key, sizeof(key));
+            erased = nvs_erase_key(handle, key);
+            if (erased != ESP_OK && erased != ESP_ERR_NVS_NOT_FOUND) {
+                err = erased;
+            }
         }
         if (err == ESP_OK) {
             err = nvs_commit(handle);
@@ -1088,7 +1257,11 @@ esp_err_t wireguard_manager_clear(void)
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     memset(&s_profile, 0, sizeof(s_profile));
+    memset(s_slots, 0, sizeof(s_slots));
+    memset(s_slot_ok, 0, sizeof(s_slot_ok));
     s_configured = false;
+    s_active_slot = -1;
+    s_prefer_slot = -1;
     status_set_locked(WG_STATE_UNCONFIGURED, "未配置");
     s_status.rx_age_s = WG_AGE_NEVER;
     s_status.tx_age_s = WG_AGE_NEVER;
@@ -1105,6 +1278,7 @@ void wireguard_manager_get_status(wg_status_t *out)
     if (!s_lock) {
         memset(out, 0, sizeof(*out));
         out->state = WG_STATE_UNCONFIGURED;
+        out->slot = -1;
         out->rx_age_s = WG_AGE_NEVER;
         out->tx_age_s = WG_AGE_NEVER;
         out->handshake_age_s = WG_AGE_NEVER;

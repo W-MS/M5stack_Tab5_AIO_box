@@ -199,10 +199,12 @@ esp_err_t ssh_client_connect_handle(ssh_client_t *client,
     ssh_options_set(client->session, SSH_OPTIONS_USER, cfg->username);
     ssh_options_set(client->session, SSH_OPTIONS_LOG_VERBOSITY, &verbosity);
     ssh_options_set(client->session, SSH_OPTIONS_HOSTKEYS, SSH_HOSTKEY_PREF);
-    if (cfg->tunnel == SERVER_TUNNEL_WG) {
+    if (server_tunnel_wg_slot(cfg->tunnel) >= 0) {
         wg_status_t wg_status;
         wireguard_manager_get_status(&wg_status);
-        if (!wg_status.peer_up || wg_status.local_ip[0] == '\0') {
+        if (wg_status.slot != server_tunnel_wg_slot(cfg->tunnel) ||
+            wg_status.state != WG_STATE_UP ||
+            !wg_status.peer_up || wg_status.local_ip[0] == '\0') {
             ssh_free(client->session);
             client->session = NULL;
             client->connecting = false;
