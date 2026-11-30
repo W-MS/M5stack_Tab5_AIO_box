@@ -360,10 +360,10 @@ static esp_err_t usb_storage_mount_device(uint8_t address)
     }
     s_last_device_address = address;
 
-    err = msc_host_vfs_register_allow_unmounted(s_msc_device,
-                                                USB_STORAGE_MOUNT_POINT,
-                                                &mount_config,
-                                                &s_vfs_handle);
+    err = msc_host_vfs_register(s_msc_device,
+                                USB_STORAGE_MOUNT_POINT,
+                                &mount_config,
+                                &s_vfs_handle);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "register USB VFS failed: %s", esp_err_to_name(err));
         usb_storage_lock();
@@ -485,9 +485,6 @@ static void usb_storage_handle_format(usb_storage_format_t format)
         .max_files = USB_STORAGE_MAX_FILES,
         .allocation_unit_size = 8192,
     };
-    msc_host_vfs_format_t vfs_format =
-        format == USB_STORAGE_FORMAT_EXFAT ? MSC_HOST_VFS_FORMAT_EXFAT : MSC_HOST_VFS_FORMAT_FAT;
-
     usb_storage_lock();
     if (!s_msc_device || !s_vfs_handle || (!s_status.mounted && !s_status.format_available)) {
         usb_storage_set_state_locked(USB_STORAGE_STATE_ERROR, ESP_ERR_INVALID_STATE, "当前U盘无法格式化");
@@ -499,7 +496,9 @@ static void usb_storage_handle_format(usb_storage_format_t format)
     s_status.format_available = false;
     usb_storage_unlock();
 
-    err = msc_host_vfs_format_ex(s_msc_device, &mount_config, s_vfs_handle, vfs_format);
+    /* The locked usb_host_msc formatter is FM_ANY, so it no longer takes a
+       FAT32/exFAT argument. FatFS selects the filesystem. */
+    err = msc_host_vfs_format(s_msc_device, &mount_config, s_vfs_handle);
     if (err != ESP_OK) {
         usb_storage_lock();
         usb_storage_set_state_locked(USB_STORAGE_STATE_ERROR, err, "U盘格式化失败");
@@ -521,10 +520,10 @@ static void usb_storage_handle_format(usb_storage_format_t format)
         s_vfs_handle = NULL;
     }
 
-    mount_err = msc_host_vfs_register_allow_unmounted(s_msc_device,
-                                                      USB_STORAGE_MOUNT_POINT,
-                                                      &mount_config,
-                                                      &s_vfs_handle);
+    mount_err = msc_host_vfs_register(s_msc_device,
+                                      USB_STORAGE_MOUNT_POINT,
+                                      &mount_config,
+                                      &s_vfs_handle);
 
     usb_storage_lock();
     if (mount_err == ESP_OK) {
