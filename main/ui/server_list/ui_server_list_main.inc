@@ -728,9 +728,10 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_set_style_bg_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_all(s_net_chip_row, 0, 0);
+    lv_obj_set_style_pad_left(s_net_chip_row, 16, 0);
     lv_obj_set_style_pad_column(s_net_chip_row, 4, 0);
     lv_obj_set_flex_flow(s_net_chip_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(s_net_chip_row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_align(s_net_chip_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(s_net_chip_row, LV_OBJ_FLAG_SCROLLABLE);
     s_ipv4_chip = create_status_chip(s_net_chip_row, "IPv4", &s_ipv4_label);
     lv_obj_null_on_delete(&s_ipv4_chip);

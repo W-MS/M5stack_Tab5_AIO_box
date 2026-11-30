@@ -112,7 +112,12 @@ static void layout_net_chip_row(void)
         width += chip_w;
         count++;
     }
+    /* IPv4 左边框紧贴行边界时会被裁掉，左边再让出 16px。 */
+    if (count > 0) {
+        width += 16;
+    }
     if (s_net_chip_row && width > 0) {
+        lv_obj_set_style_pad_left(s_net_chip_row, 16, 0);
         lv_obj_set_width(s_net_chip_row, width);
         lv_obj_set_style_min_width(s_net_chip_row, width, 0);
     }
