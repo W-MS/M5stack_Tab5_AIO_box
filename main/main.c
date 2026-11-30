@@ -13,6 +13,7 @@
 #include "fonts/MI_font_60_time.h"
 #include "lvgl.h"
 #include "diagnostics/mem_diag.h"
+#include "storage/nvs_config_backup.h"
 #include "storage/server_config.h"
 #include "storage/tf_card.h"
 #include "settings/app_settings.h"
@@ -30,6 +31,42 @@
 #include "ui/ui_server_list.h"
 
 static const char *TAG = "main";
+
+static void restore_first_boot_backup_if_needed(void)
+{
+    char message[192];
+    bool encrypted = false;
+    esp_err_t err;
+
+    if (app_i18n_language_is_selected()) {
+        return;
+    }
+
+    err = tf_card_mount_on_boot();
+    if (err != ESP_OK) {
+        ESP_LOGI(TAG, "skip first-boot restore, TF card unavailable: %s", esp_err_to_name(err));
+        return;
+    }
+
+    err = nvs_config_backup_has_migration_payload(&encrypted, message, sizeof(message));
+    if (err != ESP_OK) {
+        ESP_LOGI(TAG, "no first-boot backup: %s", message);
+        return;
+    }
+    if (encrypted) {
+        ESP_LOGW(TAG, "TF backup is encrypted; import it from settings with the backup password");
+        return;
+    }
+
+    err = nvs_config_backup_import(message, sizeof(message));
+    ESP_LOGI(TAG, "first-boot backup restore: %s", message);
+    if (err != ESP_OK) {
+        return;
+    }
+    (void)app_settings_init();
+    (void)app_i18n_init();
+    (void)server_config_init();
+}
 
 #define BOOT_BG_TASK_STACK      8192
 #define BOOT_BG_TASK_PRIORITY   1
@@ -166,6 +203,8 @@ void app_main(void)
     mem_diag_checkpoint("after app_settings_init");
     app_i18n_init();
     mem_diag_checkpoint("after app_i18n_init");
+    restore_first_boot_backup_if_needed();
+    mem_diag_checkpoint("after first-boot backup restore");
     app_settings_ensure_timezone_default_for_language();
     mem_diag_checkpoint("after timezone default");
     esp_err_t ota_ret = ota_update_service_init();

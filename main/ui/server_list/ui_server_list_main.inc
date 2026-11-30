@@ -722,6 +722,7 @@ void ui_server_list_create(lv_obj_t *parent)
     s_net_chip_row = lv_obj_create(s_statusbar_bottom);
     lv_obj_null_on_delete(&s_net_chip_row);
     lv_obj_set_size(s_net_chip_row, LV_SIZE_CONTENT, 46);
+    lv_obj_set_flex_grow(s_net_chip_row, 0);
     lv_obj_set_style_bg_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_opa(s_net_chip_row, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_all(s_net_chip_row, 0, 0);
@@ -730,17 +731,14 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_set_flex_align(s_net_chip_row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(s_net_chip_row, LV_OBJ_FLAG_SCROLLABLE);
     s_ipv4_chip = create_status_chip(s_net_chip_row, "IPv4", &s_ipv4_label);
-    lv_obj_set_width(s_ipv4_chip, 84);
     lv_obj_null_on_delete(&s_ipv4_chip);
     lv_obj_add_flag(s_ipv4_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_ipv4_chip, on_ipv4_chip_click, LV_EVENT_CLICKED, NULL);
     s_ipv6_chip = create_status_chip(s_net_chip_row, "IPv6", &s_ipv6_label);
-    lv_obj_set_width(s_ipv6_chip, 84);
     lv_obj_null_on_delete(&s_ipv6_chip);
     lv_obj_add_flag(s_ipv6_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_ipv6_chip, on_ipv6_chip_click, LV_EVENT_CLICKED, NULL);
     s_wg_ip_chip = create_status_chip(s_net_chip_row, "wg", &s_wg_ip_label);
-    lv_obj_set_width(s_wg_ip_chip, 64);
     lv_obj_null_on_delete(&s_wg_ip_chip);
     lv_obj_add_flag(s_wg_ip_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_wg_ip_chip, on_wg_ip_chip_click, LV_EVENT_CLICKED, NULL);

@@ -17,7 +17,7 @@
 
 ## 系統語言
 
-首次進入系統時可以選擇系統語言，後續可以在 **系統設定 > 系統** 中隨時更改。
+首次進入系統時，如果 TF 卡 `/sdcard/backup/tab5_nvs_config.json` 是未加密備份，會先自動恢復，再詢問語言。備份裡已經保存語言時直接進入主頁。加密備份仍需在設定裡輸入密碼匯入。之後可以在 **系統設定 > 系統** 中更改語言。
 
 目前支援：
 
@@ -97,7 +97,8 @@
 - `flash_at_0x0/261130_wireguard.bin` 是帶 WireGuard 的完整韌體，應用版本號為 `261130_wireguard`，同樣從 `0x0` 位址刷入。主程式在 `0x20000`，factory 分區仍是原來的 updater。
 - `flash_at_0x0/261130_wireguard2.bin` 是上一份完整韌體，應用版本號為 `261130_wireguard2`，從 `0x0` 位址刷入。在上一份基礎上增加預共享金鑰、系統備份中的 WireGuard、單獨匯入匯出，以及伺服器可選 WG 隧道。主程式在 `0x20000`，factory 分區仍是原來的 updater。
 - `flash_at_0x0/261130_webcfg.bin` 是上一份完整韌體，應用版本號為 `261130_webcfg`，從 `0x0` 位址刷入。增加網頁設定管理、WireGuard 網段位址，以及 SSH 密碼、金鑰和加密金鑰。主程式在 `0x20000`，factory 分區仍是原來的 updater。
-- `flash_at_0x0/261130_wgai.bin` 是目前完整韌體，應用版本號為 `261130_wgai`，從 `0x0` 位址刷入。增加 8 條 WireGuard、伺服器隧道下拉選單，以及可修改模型的 AI 對話。主程式在 `0x20000`，factory 分區仍是原來的 updater。
+- `flash_at_0x0/261130_wgai.bin` 是上一份完整韌體，應用版本號為 `261130_wgai`，從 `0x0` 位址刷入。增加 8 條 WireGuard、伺服器隧道下拉選單，以及可修改模型的 AI 對話。主程式在 `0x20000`，factory 分區仍是原來的 updater。
+- `flash_at_0x0/261130_ime.bin` 是目前完整韌體，應用版本號為 `261130_ime`，從 `0x0` 位址刷入。修正右下角 IPv4、IPv6 和 wg 狀態文字被裁切的問題，AI 對話復用拼音輸入法和 Ctrl+Space 切換，點擊輸入框會彈出拼音候選欄，系統備份包含 AI 位址、模型和 API Key，鍵盤指示燈預設 3%，並在首次開機詢問語言前自動恢復卡中的未加密備份。主程式在 `0x20000`，factory 分區仍是原來的 updater。
 - `Partition_images/` 提供單獨分區鏡像和詳細的 esptool 刷機命令。
 - 目前分區布局相容 [bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)：`main_app` 是第一個 app 分區，位址為 `0x20000`，Launcher 這類整包提取機制會選中 SSH 客戶端主程式。
 - 如果目前 app 由 Launcher 引導啟動，韌體升級頁仍可偵測更新資訊，但不會顯示「立即更新」按鈕，也不能在 app 內直接安裝 OTA；這種模式下請透過 Launcher 更新。

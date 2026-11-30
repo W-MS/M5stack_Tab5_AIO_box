@@ -17,7 +17,7 @@ Different language versions have their own guide. The English guide focuses on g
 
 ## System Language
 
-On first boot, the device asks you to choose a system language. You can change it later from **Settings > System**.
+On first boot, a plain backup at `/sdcard/backup/tab5_nvs_config.json` is restored before the language question. If that backup already contains a language, the device opens the home screen. An encrypted backup still needs its password in Settings. You can change the language later from **Settings > System**.
 
 Currently supported:
 
@@ -88,7 +88,8 @@ The device can be used with the Tab5 touchscreen, an optional physical keyboard,
 - `flash_at_0x0/261130_wireguard.bin` is the full image with WireGuard. Its app version is `261130_wireguard`, and it is also flashed from `0x0`. The main app is at `0x20000`; the factory partition still holds the previous updater.
 - `flash_at_0x0/261130_wireguard2.bin` is the previous full image. Its app version is `261130_wireguard2`, flashed from `0x0`. It adds the pre-shared key, WireGuard in the settings backup, standalone import/export, and per-server WG tunnel selection. The main app is at `0x20000`; the factory partition still holds the previous updater.
 - `flash_at_0x0/261130_webcfg.bin` is the previous full image. Its app version is `261130_webcfg`, flashed from `0x0`. It adds web configuration management, WireGuard prefixes such as 10.0.0.1/24, and SSH password, key, or encrypted-key authentication. The main app is at `0x20000`; the factory partition still holds the previous updater.
-- `flash_at_0x0/261130_wgai.bin` is the current full image. Its app version is `261130_wgai`, flashed from `0x0`. It adds eight WireGuard profiles, a server tunnel menu, and AI chat with an editable model. The main app is at `0x20000`; the factory partition still holds the previous updater.
+- `flash_at_0x0/261130_wgai.bin` is the previous full image. Its app version is `261130_wgai`, flashed from `0x0`. It adds eight WireGuard profiles, a server tunnel menu, and AI chat with an editable model. The main app is at `0x20000`; the factory partition still holds the previous updater.
+- `flash_at_0x0/261130_ime.bin` is the current full image. Its app version is `261130_ime`, flashed from `0x0`. It shows the full IPv4, IPv6, and wg status text, adds pinyin input and Ctrl+Space to AI chat, opens the candidate bar when the input is tapped, stores the AI endpoint, model, and API key in the system backup, defaults the keyboard indicator to 3%, and restores a plain TF-card backup before the first language question. The main app is at `0x20000`; the factory partition still holds the previous updater.
 - `Partition_images/` contains the individual partition images and detailed esptool commands.
 - The current partition layout is compatible with [bmorcelli/Launcher](https://github.com/bmorcelli/Launcher): `main_app` is the first app partition at `0x20000`, so Launcher-style full-flash extraction selects the SSH client app.
 - When booted by Launcher, the firmware page can check update information, but direct in-app OTA installation is disabled. Please update through Launcher in that mode.
