@@ -28,6 +28,8 @@ static bool ai_ime_is_enabled(void)
     return ui_hw_pinyin_input_is_enabled(s_ai_hw_pinyin);
 }
 
+static void ai_hide_keyboard(void);
+
 static void ai_sync_ime_target(void)
 {
     lv_obj_t *ta = ai_field_uses_ime(s_ai_active_ta) ? s_ai_active_ta : NULL;
@@ -85,8 +87,8 @@ static void apply_home_tab(int tab)
     if (s_home_tab == 1 && s_ai_input && !s_ai_settings) {
         s_ai_active_ta = s_ai_input;
         ai_sync_ime_target();
-    } else if (s_ai_hw_pinyin) {
-        ui_hw_pinyin_input_reset(s_ai_hw_pinyin);
+    } else {
+        ai_hide_keyboard();
     }
 }
 
@@ -95,7 +97,41 @@ static void on_home_tab(lv_event_t *event)
     apply_home_tab((int)(uintptr_t)lv_event_get_user_data(event));
 }
 
-static void ai_hide_keyboard(void)
+static void ai_restore_panel_layout(void)
+{
+    if (s_root && s_ai_panel) {
+        layout_main_screen();
+    }
+}
+
+static void ai_fit_panel_above_keyboard(lv_obj_t *kb, bool show_cand)
+{
+    lv_coord_t screen_h;
+    lv_coord_t top;
+    lv_coord_t kb_h;
+    lv_coord_t cand_h;
+    lv_coord_t panel_h;
+
+    if (!s_ai_panel || !kb) {
+        return;
+    }
+    layout_main_screen();
+    lv_obj_update_layout(kb);
+    screen_h = lv_display_get_vertical_resolution(NULL);
+    kb_h = lv_obj_get_height(kb);
+    if (kb_h < 220) {
+        kb_h = 260;
+    }
+    cand_h = show_cand ? 52 : 0;
+    top = lv_obj_get_y(s_ai_panel);
+    panel_h = screen_h - top - kb_h - cand_h - 8;
+    if (panel_h < 180) {
+        panel_h = 180;
+    }
+    lv_obj_set_height(s_ai_panel, panel_h);
+}
+
+static void ai_hide_soft_keyboard(void)
 {
     if (s_ai_keyboard) {
         lv_keyboard_set_textarea(s_ai_keyboard, NULL);
@@ -111,6 +147,12 @@ static void ai_hide_keyboard(void)
         lv_obj_add_flag(s_ai_pinyin_cand, LV_OBJ_FLAG_HIDDEN);
     }
 #endif
+    ai_restore_panel_layout();
+}
+
+static void ai_hide_keyboard(void)
+{
+    ai_hide_soft_keyboard();
     ui_hw_pinyin_input_reset(s_ai_hw_pinyin);
 }
 
@@ -119,9 +161,15 @@ static void ai_show_soft_keyboard(lv_obj_t *ta)
     bool ime = ai_field_uses_ime(ta) && ai_ime_is_enabled() && s_ai_pinyin_kb;
     lv_obj_t *kb = ime ? s_ai_pinyin_kb : s_ai_keyboard;
     lv_obj_t *other = ime ? s_ai_keyboard : s_ai_pinyin_kb;
+    lv_coord_t screen_w;
 
-    if (!ta || tab5_keyboard_is_present()) {
-        ai_hide_keyboard();
+    if (!ta) {
+        ai_hide_soft_keyboard();
+        return;
+    }
+    if (tab5_keyboard_is_present()) {
+        ai_hide_soft_keyboard();
+        ui_hw_pinyin_input_reposition(s_ai_hw_pinyin);
         return;
     }
     if (other) {
@@ -131,14 +179,18 @@ static void ai_show_soft_keyboard(lv_obj_t *ta)
     if (!kb) {
         return;
     }
+    screen_w = lv_display_get_horizontal_resolution(NULL);
     lv_keyboard_set_textarea(kb, ta);
     lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_obj_set_width(kb, screen_w > 0 ? screen_w : LV_PCT(100));
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_clear_flag(kb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(kb);
 #if LV_USE_IME_PINYIN != 0
     ui_pinyin_ime_ext_set_enabled(s_ai_pinyin_ext, ime);
     if (s_ai_pinyin_cand) {
         if (ime) {
+            lv_obj_set_size(s_ai_pinyin_cand, screen_w > 0 ? screen_w : LV_PCT(100), 52);
             lv_obj_align_to(s_ai_pinyin_cand, kb, LV_ALIGN_OUT_TOP_MID, 0, 0);
             lv_obj_clear_flag(s_ai_pinyin_cand, LV_OBJ_FLAG_HIDDEN);
             lv_obj_move_foreground(s_ai_pinyin_cand);
@@ -147,6 +199,8 @@ static void ai_show_soft_keyboard(lv_obj_t *ta)
         }
     }
 #endif
+    ai_fit_panel_above_keyboard(kb, ime);
+    lv_obj_scroll_to_view_recursive(ta, LV_ANIM_OFF);
 }
 
 static void ai_set_ime_enabled(bool enabled)
@@ -527,7 +581,7 @@ static void ai_panel_create(void)
     lv_obj_set_size(send, 110, 48);
     lv_obj_add_event_cb(send, on_ai_send, LV_EVENT_CLICKED, NULL);
 
-    s_ai_keyboard = lv_keyboard_create(s_ai_panel);
+    s_ai_keyboard = lv_keyboard_create(s_root);
     lv_obj_add_flag(s_ai_keyboard, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_width(s_ai_keyboard, LV_PCT(100));
     lv_obj_set_style_text_font(s_ai_keyboard, APP_KEYBOARD_FONT, LV_PART_MAIN);
@@ -536,7 +590,7 @@ static void ai_panel_create(void)
     lv_obj_add_event_cb(s_ai_keyboard, on_ai_keyboard_ready, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(s_ai_keyboard, on_ai_keyboard_cancel, LV_EVENT_CANCEL, NULL);
 
-    s_ai_pinyin_kb = lv_keyboard_create(s_ai_panel);
+    s_ai_pinyin_kb = lv_keyboard_create(s_root);
     lv_obj_add_flag(s_ai_pinyin_kb, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_width(s_ai_pinyin_kb, LV_PCT(100));
     lv_obj_set_style_text_font(s_ai_pinyin_kb, APP_KEYBOARD_FONT, LV_PART_MAIN);
@@ -547,7 +601,7 @@ static void ai_panel_create(void)
 
     {
         ui_hw_pinyin_input_config_t pinyin_cfg = {
-            .parent = s_ai_panel,
+            .parent = s_root,
             .target_ta = s_ai_input,
             .anchor = s_ai_input,
             .width = 0,
