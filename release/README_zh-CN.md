@@ -17,7 +17,7 @@
 
 ## 系统语言
 
-首次进入系统时可以选择系统语言，后续可以在 **系统设置 > 系统** 中随时更改。
+首次进入系统时，如果 TF 卡 `/sdcard/backup/tab5_nvs_config.json` 是未加密备份，会先自动恢复，再询问语言。备份里已经保存语言时直接进入主页。加密备份仍需在设置里输入密码导入。之后可以在 **系统设置 > 系统** 中更改语言。
 
 当前支持：
 
@@ -97,7 +97,8 @@
 - `flash_at_0x0/261130_wireguard.bin` 是带 WireGuard 的完整固件，应用版本号为 `261130_wireguard`，同样从 `0x0` 地址刷入。主程序在 `0x20000`，factory 分区仍是原来的 updater。
 - `flash_at_0x0/261130_wireguard2.bin` 是上一份完整固件，应用版本号为 `261130_wireguard2`，从 `0x0` 地址刷入。在上一份基础上增加预共享密钥、系统备份中的 WireGuard、单独导入导出，以及服务器可选 WG 隧道。主程序在 `0x20000`，factory 分区仍是原来的 updater。
 - `flash_at_0x0/261130_webcfg.bin` 是上一份完整固件，应用版本号为 `261130_webcfg`，从 `0x0` 地址刷入。增加网页配置管理、WireGuard 网段地址，以及 SSH 密码、密钥和加密密钥。主程序在 `0x20000`，factory 分区仍是原来的 updater。
-- `flash_at_0x0/261130_wgai.bin` 是当前完整固件，应用版本号为 `261130_wgai`，从 `0x0` 地址刷入。增加 8 条 WireGuard、服务器隧道下拉框，以及可修改模型的 AI 对话。主程序在 `0x20000`，factory 分区仍是原来的 updater。
+- `flash_at_0x0/261130_wgai.bin` 是上一份完整固件，应用版本号为 `261130_wgai`，从 `0x0` 地址刷入。增加 8 条 WireGuard、服务器隧道下拉框，以及可修改模型的 AI 对话。主程序在 `0x20000`，factory 分区仍是原来的 updater。
+- `flash_at_0x0/261130_ime.bin` 是当前完整固件，应用版本号为 `261130_ime`，从 `0x0` 地址刷入。修正右下角 IPv4、IPv6 和 wg 状态文字被裁切的问题，AI 对话复用拼音输入法和 Ctrl+Space 切换，系统备份包含 AI 地址、模型和 API Key，并在首次开机询问语言前自动恢复卡中的未加密备份。主程序在 `0x20000`，factory 分区仍是原来的 updater。
 - `Partition_images/` 提供单独分区镜像和详细的 esptool 刷机命令。
 - 当前分区布局兼容 [bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)：`main_app` 是第一个 app 分区，地址为 `0x20000`，Launcher 这类整包提取机制会选中 SSH 客户端主程序。
 - 如果当前 app 由 Launcher 引导启动，固件升级页仍可检测更新信息，但不会显示“立即更新”按钮，也不能在 app 内直接安装 OTA；这种模式下请通过 Launcher 更新。

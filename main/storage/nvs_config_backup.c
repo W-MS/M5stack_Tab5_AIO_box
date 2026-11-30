@@ -31,6 +31,7 @@ static const char *const BACKUP_NAMESPACES[] = {
     "app_settings",
     "wifi_creds",
     "wg_cfg",
+    "ai_cfg",
 };
 
 #define BACKUP_MIGRATION_SCHEMA 2

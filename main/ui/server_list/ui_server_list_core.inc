@@ -81,9 +81,13 @@ static lv_obj_t *create_status_chip(lv_obj_t *parent, const char *text, lv_obj_t
     lv_obj_t *chip = lv_obj_create(parent);
     lv_obj_t *label;
 
-    lv_obj_set_size(chip, 116, 46);
+    lv_obj_set_height(chip, 46);
+    lv_obj_set_width(chip, LV_SIZE_CONTENT);
     apply_surface_style(chip, THEME_BG_PANEL, THEME_BORDER_SECONDARY, 14);
-    lv_obj_set_style_pad_all(chip, 0, 0);
+    lv_obj_set_style_pad_left(chip, 12, 0);
+    lv_obj_set_style_pad_right(chip, 12, 0);
+    lv_obj_set_style_pad_top(chip, 0, 0);
+    lv_obj_set_style_pad_bottom(chip, 0, 0);
     lv_obj_set_style_shadow_width(chip, 0, 0);
     lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
 
