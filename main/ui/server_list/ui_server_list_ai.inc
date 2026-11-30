@@ -124,7 +124,7 @@ static void ai_fit_panel_above_keyboard(lv_obj_t *kb, bool show_cand)
     }
     cand_h = show_cand ? 52 : 0;
     top = lv_obj_get_y(s_ai_panel);
-    panel_h = screen_h - top - kb_h - cand_h - 8;
+    panel_h = screen_h - top - TOPBAR_HEIGHT - kb_h - cand_h - 8;
     if (panel_h < 180) {
         panel_h = 180;
     }
@@ -200,6 +200,7 @@ static void ai_show_soft_keyboard(lv_obj_t *ta)
     }
 #endif
     ai_fit_panel_above_keyboard(kb, ime);
+    raise_status_bar();
     lv_obj_scroll_to_view_recursive(ta, LV_ANIM_OFF);
 }
 
@@ -581,7 +582,23 @@ static void ai_panel_create(void)
     lv_obj_set_size(send, 110, 48);
     lv_obj_add_event_cb(send, on_ai_send, LV_EVENT_CLICKED, NULL);
 
-    s_ai_keyboard = lv_keyboard_create(s_root);
+    s_ai_ime_host = lv_obj_create(s_root);
+    lv_obj_null_on_delete(&s_ai_ime_host);
+    lv_obj_set_pos(s_ai_ime_host, 0, 0);
+    {
+        int32_t screen_h = lv_display_get_vertical_resolution(NULL);
+        lv_obj_set_size(s_ai_ime_host,
+                        LV_PCT(100),
+                        screen_h > TOPBAR_HEIGHT ? (screen_h - TOPBAR_HEIGHT) : LV_PCT(100));
+    }
+    lv_obj_set_style_bg_opa(s_ai_ime_host, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(s_ai_ime_host, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(s_ai_ime_host, 0, 0);
+    lv_obj_set_style_radius(s_ai_ime_host, 0, 0);
+    lv_obj_add_flag(s_ai_ime_host, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_remove_flag(s_ai_ime_host, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    s_ai_keyboard = lv_keyboard_create(s_ai_ime_host);
     lv_obj_add_flag(s_ai_keyboard, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_width(s_ai_keyboard, LV_PCT(100));
     lv_obj_set_style_text_font(s_ai_keyboard, APP_KEYBOARD_FONT, LV_PART_MAIN);
@@ -590,7 +607,7 @@ static void ai_panel_create(void)
     lv_obj_add_event_cb(s_ai_keyboard, on_ai_keyboard_ready, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(s_ai_keyboard, on_ai_keyboard_cancel, LV_EVENT_CANCEL, NULL);
 
-    s_ai_pinyin_kb = lv_keyboard_create(s_root);
+    s_ai_pinyin_kb = lv_keyboard_create(s_ai_ime_host);
     lv_obj_add_flag(s_ai_pinyin_kb, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_width(s_ai_pinyin_kb, LV_PCT(100));
     lv_obj_set_style_text_font(s_ai_pinyin_kb, APP_KEYBOARD_FONT, LV_PART_MAIN);
@@ -601,7 +618,7 @@ static void ai_panel_create(void)
 
     {
         ui_hw_pinyin_input_config_t pinyin_cfg = {
-            .parent = s_root,
+            .parent = s_ai_ime_host,
             .target_ta = s_ai_input,
             .anchor = s_ai_input,
             .width = 0,

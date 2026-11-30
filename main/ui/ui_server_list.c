@@ -126,6 +126,7 @@ static lv_obj_t *s_add_button = NULL;
 static lv_obj_t *s_tab_ssh = NULL;
 static lv_obj_t *s_tab_ai = NULL;
 static lv_obj_t *s_ai_panel = NULL;
+static lv_obj_t *s_ai_ime_host = NULL;
 static lv_obj_t *s_net_chip_row = NULL;
 static int s_home_tab = 0;
 static lv_obj_t *s_statusbar_bottom = NULL;

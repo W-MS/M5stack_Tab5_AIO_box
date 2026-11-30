@@ -76,23 +76,70 @@ static void icon_picker_apply_selection(uint8_t icon_id)
     }
 }
 
+static int32_t status_chip_width_for_text(const char *text)
+{
+    int32_t text_w = 0;
+
+    if (text && text[0]) {
+        text_w = lv_text_get_width(text, (uint32_t)strlen(text), &APP_FONT, 0);
+    }
+    /* 左右各留 16px，再加 8px，避免内容宽度计算把文字裁进父对象。 */
+    if (text_w + 40 < 96) {
+        return 96;
+    }
+    return text_w + 40;
+}
+
+static void layout_net_chip_row(void)
+{
+    lv_obj_t *chips[3] = {s_ipv4_chip, s_ipv6_chip, s_wg_ip_chip};
+    int32_t width = 0;
+    int count = 0;
+
+    for (int i = 0; i < 3; i++) {
+        int32_t chip_w;
+
+        if (!chips[i]) {
+            continue;
+        }
+        chip_w = lv_obj_get_style_width(chips[i], LV_PART_MAIN);
+        if (chip_w <= 0) {
+            continue;
+        }
+        if (count > 0) {
+            width += 4;
+        }
+        width += chip_w;
+        count++;
+    }
+    if (s_net_chip_row && width > 0) {
+        lv_obj_set_width(s_net_chip_row, width);
+        lv_obj_set_style_min_width(s_net_chip_row, width, 0);
+    }
+}
+
+static void raise_status_bar(void)
+{
+    if (s_statusbar_bottom) {
+        lv_obj_move_foreground(s_statusbar_bottom);
+    }
+}
+
 static lv_obj_t *create_status_chip(lv_obj_t *parent, const char *text, lv_obj_t **out_label)
 {
     lv_obj_t *chip = lv_obj_create(parent);
     lv_obj_t *label;
+    const char *shown = TRS(text);
 
     lv_obj_set_height(chip, 46);
-    lv_obj_set_width(chip, LV_SIZE_CONTENT);
+    lv_obj_set_width(chip, status_chip_width_for_text(shown));
     apply_surface_style(chip, THEME_BG_PANEL, THEME_BORDER_SECONDARY, 14);
-    lv_obj_set_style_pad_left(chip, 12, 0);
-    lv_obj_set_style_pad_right(chip, 12, 0);
-    lv_obj_set_style_pad_top(chip, 0, 0);
-    lv_obj_set_style_pad_bottom(chip, 0, 0);
+    lv_obj_set_style_pad_all(chip, 0, 0);
     lv_obj_set_style_shadow_width(chip, 0, 0);
     lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
 
     label = lv_label_create(chip);
-    lv_label_set_text(label, TRS(text));
+    lv_label_set_text(label, shown);
     lv_obj_set_style_text_font(label, &APP_FONT, 0);
     lv_obj_set_style_text_color(label, THEME_TEXT_SECONDARY, 0);
     lv_obj_center(label);
@@ -283,6 +330,11 @@ static void layout_main_screen(void)
         lv_obj_set_size(s_ai_panel, screen_w - (SIDE_MARGIN * 2), scroll_h);
         lv_obj_set_pos(s_ai_panel, SIDE_MARGIN, scroll_y);
     }
+    if (s_ai_ime_host) {
+        lv_obj_set_size(s_ai_ime_host, screen_w, screen_h - TOPBAR_HEIGHT);
+        lv_obj_set_pos(s_ai_ime_host, 0, 0);
+    }
+    raise_status_bar();
 }
 
 static void update_summary_label(int count)
@@ -308,6 +360,8 @@ static void update_ip_chip(lv_obj_t *chip, lv_obj_t *label, const char *text, bo
     }
 
     lv_label_set_text(label, text);
+    lv_obj_set_width(chip, status_chip_width_for_text(text));
+    layout_net_chip_row();
     if (active) {
         lv_obj_set_style_text_color(label, THEME_SUCCESS_LIGHT, 0);
         lv_obj_set_style_bg_color(chip, THEME_SUCCESS_BG, 0);
