@@ -98,7 +98,7 @@
 - `flash_at_0x0/261130_wireguard2.bin` 是上一份完整固件，应用版本号为 `261130_wireguard2`，从 `0x0` 地址刷入。在上一份基础上增加预共享密钥、系统备份中的 WireGuard、单独导入导出，以及服务器可选 WG 隧道。主程序在 `0x20000`，factory 分区仍是原来的 updater。
 - `flash_at_0x0/261130_webcfg.bin` 是上一份完整固件，应用版本号为 `261130_webcfg`，从 `0x0` 地址刷入。增加网页配置管理、WireGuard 网段地址，以及 SSH 密码、密钥和加密密钥。主程序在 `0x20000`，factory 分区仍是原来的 updater。
 - `flash_at_0x0/261130_wgai.bin` 是上一份完整固件，应用版本号为 `261130_wgai`，从 `0x0` 地址刷入。增加 8 条 WireGuard、服务器隧道下拉框，以及可修改模型的 AI 对话。主程序在 `0x20000`，factory 分区仍是原来的 updater。
-- `flash_at_0x0/261130_md.bin` 是当前完整固件，应用版本号为 `261130_md`，从 `0x0` 地址刷入。AI 对话里回车换行、Ctrl+回车发送，回复中的标题、深色代码框和表格会按 Markdown 显示。上一版是 `261130_gap.bin`。主程序在 `0x20000`，factory 分区仍是原来的 updater。
+- `flash_at_0x0/261130_wglist.bin` 是当前完整固件，应用版本号为 `261130_wglist`，从 `0x0` 地址刷入。点开底栏 wg 状态会列出每一条已配置隧道的连接信息。上一版是 `261130_md.bin`。主程序在 `0x20000`，factory 分区仍是原来的 updater。
 - `Partition_images/` 提供单独分区镜像和详细的 esptool 刷机命令。
 - 当前分区布局兼容 [bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)：`main_app` 是第一个 app 分区，地址为 `0x20000`，Launcher 这类整包提取机制会选中 SSH 客户端主程序。
 - 如果当前 app 由 Launcher 引导启动，固件升级页仍可检测更新信息，但不会显示“立即更新”按钮，也不能在 app 内直接安装 OTA；这种模式下请通过 Launcher 更新。
