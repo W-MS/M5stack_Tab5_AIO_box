@@ -4,6 +4,7 @@
  */
 #include "ssh_client.h"
 
+#include "wireguard_manager.h"
 #include "libssh_esp32.h"
 #include <libssh/libssh.h>
 #include "esp_log.h"
@@ -197,6 +198,24 @@ esp_err_t ssh_client_connect_handle(ssh_client_t *client,
     ssh_options_set(client->session, SSH_OPTIONS_USER, cfg->username);
     ssh_options_set(client->session, SSH_OPTIONS_LOG_VERBOSITY, &verbosity);
     ssh_options_set(client->session, SSH_OPTIONS_HOSTKEYS, SSH_HOSTKEY_PREF);
+    if (cfg->tunnel == SERVER_TUNNEL_WG) {
+        wg_status_t wg_status;
+        wireguard_manager_get_status(&wg_status);
+        if (!wg_status.peer_up || wg_status.local_ip[0] == '\0') {
+            ssh_free(client->session);
+            client->session = NULL;
+            client->connecting = false;
+            emit_event(client, SSH_EVT_ERROR, "WireGuard 未连接，无法走该隧道");
+            return ESP_FAIL;
+        }
+        if (ssh_options_set(client->session, SSH_OPTIONS_BINDADDR, wg_status.local_ip) < 0) {
+            ssh_free(client->session);
+            client->session = NULL;
+            client->connecting = false;
+            emit_event(client, SSH_EVT_ERROR, "无法绑定 WireGuard 地址");
+            return ESP_FAIL;
+        }
+    }
 
     int rc = ssh_connect(client->session);
     if (client->cancel_requested) {

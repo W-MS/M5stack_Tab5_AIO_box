@@ -88,6 +88,9 @@ static void create_server_card(int index, const server_entry_t *entry)
     lv_obj_align(name, LV_ALIGN_TOP_LEFT, 78, 2);
 
     format_host_port(host_text, sizeof(host_text), entry->host, entry->port);
+    if (entry->tunnel == SERVER_TUNNEL_WG) {
+        strlcat(host_text, " · WG", sizeof(host_text));
+    }
     host = lv_label_create(card);
     lv_obj_set_width(host, s_card_w - 150);
     lv_label_set_long_mode(host, LV_LABEL_LONG_DOT);

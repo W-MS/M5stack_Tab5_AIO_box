@@ -92,6 +92,9 @@ typedef struct {
     lv_obj_t *user_ta;
     lv_obj_t *pass_ta;
     lv_obj_t *cmd_ta;
+    lv_obj_t *tunnel_none_btn;
+    lv_obj_t *tunnel_wg_btn;
+    uint8_t tunnel;
     lv_obj_t *active_ta;
     ui_hw_pinyin_input_t *hw_pinyin;
     lv_timer_t *hw_keyboard_timer;

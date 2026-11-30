@@ -5,6 +5,8 @@
 #include "ui_wireguard.h"
 
 #include "hw/tab5_keyboard.h"
+#include "storage/tf_card.h"
+#include "storage/usb_storage.h"
 #include "ui_hw_textarea_input.h"
 #include "wireguard_manager.h"
 
@@ -27,7 +29,7 @@ static const char *TAG = "ui_wg";
 #define COLOR_MUTED    lv_color_hex(0x475569)
 #define COLOR_INPUT    lv_color_hex(0x020617)
 
-#define WG_FIELD_COUNT 7
+#define WG_FIELD_COUNT 8
 
 static lv_obj_t *s_overlay;
 static lv_obj_t *s_panel;
@@ -35,16 +37,21 @@ static lv_obj_t *s_scroll;
 static lv_obj_t *s_hint;
 static lv_obj_t *s_public;
 static lv_obj_t *s_kb;
+static lv_obj_t *s_link_btn;
+static lv_obj_t *s_io;
 static lv_obj_t *s_fields[WG_FIELD_COUNT];
 static lv_obj_t *s_active;
 static lv_timer_t *s_refresh_timer;
 static lv_timer_t *s_hw_timer;
 static bool s_hw_present;
+static bool s_io_export;
+static uint32_t s_hint_hold_until;
 
 enum {
     FIELD_ENDPOINT = 0,
     FIELD_PORT,
     FIELD_PEER_KEY,
+    FIELD_PSK,
     FIELD_PRIVATE_KEY,
     FIELD_LOCAL_IP,
     FIELD_PEER_IP,
@@ -58,6 +65,7 @@ static void set_hint(const char *text, lv_color_t color)
     }
     lv_label_set_text(s_hint, TRS(text ? text : ""));
     lv_obj_set_style_text_color(s_hint, color, 0);
+    s_hint_hold_until = lv_tick_get() + 4000;
 }
 
 static void refresh_public_key(void)
@@ -93,6 +101,27 @@ static const char *state_name(wg_state_t state)
     }
 }
 
+static bool session_busy(wg_state_t state)
+{
+    return state == WG_STATE_UP || state == WG_STATE_CONNECTING || state == WG_STATE_WAITING_TIME;
+}
+
+static void sync_link_button(wg_state_t state)
+{
+    lv_obj_t *label;
+    bool live;
+
+    if (!s_link_btn) {
+        return;
+    }
+    label = lv_obj_get_child(s_link_btn, 0);
+    live = session_busy(state);
+    if (label) {
+        lv_label_set_text(label, TRS(live ? "断开" : "连接"));
+    }
+    lv_obj_set_style_bg_color(s_link_btn, live ? COLOR_DANGER : COLOR_PRIMARY, 0);
+}
+
 static void refresh_status(void)
 {
     wg_status_t status;
@@ -103,6 +132,10 @@ static void refresh_status(void)
         return;
     }
     wireguard_manager_get_status(&status);
+    sync_link_button(status.state);
+    if (s_hint_hold_until != 0 && (int32_t)(s_hint_hold_until - lv_tick_get()) > 0) {
+        return;
+    }
     wireguard_manager_format_heartbeat(&status, heartbeat, sizeof(heartbeat));
     snprintf(line, sizeof(line), "%s · %s", state_name(status.state), heartbeat);
     lv_label_set_text(s_hint, line);
@@ -174,6 +207,8 @@ static void destroy_overlay(void)
     s_hint = NULL;
     s_public = NULL;
     s_kb = NULL;
+    s_link_btn = NULL;
+    s_io = NULL;
     s_active = NULL;
     memset(s_fields, 0, sizeof(s_fields));
 }
@@ -221,57 +256,212 @@ static bool parse_u16(const char *text, uint16_t *out, uint16_t fallback, bool a
     return true;
 }
 
-static void on_save(lv_event_t *e)
+static lv_obj_t *make_button(lv_obj_t *parent, const char *text, lv_color_t bg, lv_event_cb_t cb);
+static void load_saved_profile(void);
+
+static bool read_form(wg_profile_t *profile)
 {
-    wg_profile_t profile;
-    esp_err_t err;
     char port_text[8];
     char keep_text[8];
 
-    (void)e;
-    memset(&profile, 0, sizeof(profile));
-    field_text(FIELD_ENDPOINT, profile.endpoint, sizeof(profile.endpoint));
-    field_text(FIELD_PEER_KEY, profile.peer_public_key, sizeof(profile.peer_public_key));
-    field_text(FIELD_PRIVATE_KEY, profile.private_key, sizeof(profile.private_key));
-    field_text(FIELD_LOCAL_IP, profile.local_ip, sizeof(profile.local_ip));
-    field_text(FIELD_PEER_IP, profile.peer_ip, sizeof(profile.peer_ip));
+    memset(profile, 0, sizeof(*profile));
+    field_text(FIELD_ENDPOINT, profile->endpoint, sizeof(profile->endpoint));
+    field_text(FIELD_PEER_KEY, profile->peer_public_key, sizeof(profile->peer_public_key));
+    field_text(FIELD_PSK, profile->preshared_key, sizeof(profile->preshared_key));
+    field_text(FIELD_PRIVATE_KEY, profile->private_key, sizeof(profile->private_key));
+    field_text(FIELD_LOCAL_IP, profile->local_ip, sizeof(profile->local_ip));
+    field_text(FIELD_PEER_IP, profile->peer_ip, sizeof(profile->peer_ip));
     field_text(FIELD_PORT, port_text, sizeof(port_text));
     field_text(FIELD_KEEPALIVE, keep_text, sizeof(keep_text));
-    if (!parse_u16(port_text, &profile.port, 51820, false) ||
-        !parse_u16(keep_text, &profile.keepalive_sec, 25, true)) {
+    if (!parse_u16(port_text, &profile->port, 51820, false) ||
+        !parse_u16(keep_text, &profile->keepalive_sec, 25, true)) {
         set_hint("端口或心跳秒数无效", lv_color_hex(0xF87171));
+        return false;
+    }
+    if (profile->preshared_key[0] && !wireguard_manager_valid_key(profile->preshared_key)) {
+        set_hint("预共享密钥需为 44 位密钥，或留空", lv_color_hex(0xF87171));
+        return false;
+    }
+    return true;
+}
+
+static void close_io_dialog(void)
+{
+    if (s_io) {
+        lv_obj_del(s_io);
+        s_io = NULL;
+    }
+}
+
+static void on_save_only(lv_event_t *e)
+{
+    wg_profile_t profile;
+    wg_profile_t saved;
+    esp_err_t err;
+
+    (void)e;
+    if (!read_form(&profile)) {
+        return;
+    }
+    if (wireguard_manager_get_profile(&saved) == ESP_OK) {
+        profile.auto_connect = saved.auto_connect;
+        memset(&saved, 0, sizeof(saved));
+    }
+    err = wireguard_manager_save(&profile, false);
+    memset(&profile, 0, sizeof(profile));
+    if (err != ESP_OK) {
+        set_hint("请检查服务器、密钥和双方 IP", lv_color_hex(0xF87171));
+        return;
+    }
+    set_hint("已保存", COLOR_TEXT_SUB);
+}
+
+static void on_link(lv_event_t *e)
+{
+    wg_status_t status;
+    wg_profile_t profile;
+    esp_err_t err;
+
+    (void)e;
+    wireguard_manager_get_status(&status);
+    if (session_busy(status.state)) {
+        wireguard_manager_disconnect();
+        set_hint("已断开", COLOR_TEXT_SUB);
+        sync_link_button(WG_STATE_IDLE);
+        return;
+    }
+    if (!read_form(&profile)) {
         return;
     }
     profile.auto_connect = true;
-    err = wireguard_manager_save_and_connect(&profile);
+    err = wireguard_manager_save(&profile, true);
     memset(&profile, 0, sizeof(profile));
     if (err != ESP_OK) {
         set_hint("请检查服务器、密钥和双方 IP", lv_color_hex(0xF87171));
         return;
     }
     set_hint("已保存，正在连接", COLOR_TEXT_SUB);
+    sync_link_button(WG_STATE_CONNECTING);
 }
 
-static void on_disconnect(lv_event_t *e)
+static void on_io_target(lv_event_t *e)
 {
-    (void)e;
-    wireguard_manager_disconnect();
-    set_hint("已断开", COLOR_TEXT_SUB);
+    const char *path = lv_event_get_user_data(e);
+    char message[96];
+    esp_err_t err;
+    bool tf;
+
+    if (!path) {
+        return;
+    }
+    tf = strncmp(path, "/sdcard/", 8) == 0;
+    if (tf && !tf_card_is_mounted()) {
+        close_io_dialog();
+        set_hint("未检测到 TF 卡", lv_color_hex(0xF87171));
+        return;
+    }
+    if (!tf && !usb_storage_is_mounted()) {
+        close_io_dialog();
+        set_hint("未检测到 U 盘", lv_color_hex(0xF87171));
+        return;
+    }
+    if (s_io_export) {
+        wg_profile_t profile;
+        if (!read_form(&profile)) {
+            close_io_dialog();
+            return;
+        }
+        err = wireguard_manager_export_profile(&profile, path, message, sizeof(message));
+        memset(&profile, 0, sizeof(profile));
+    } else {
+        err = wireguard_manager_import_file(path, message, sizeof(message));
+        if (err == ESP_OK) {
+            load_saved_profile();
+        }
+    }
+    close_io_dialog();
+    set_hint(message[0] ? message : (err == ESP_OK ? "完成" : "操作失败"),
+             err == ESP_OK ? COLOR_TEXT_SUB : lv_color_hex(0xF87171));
 }
 
-static void on_clear(lv_event_t *e)
+static void on_io_cancel(lv_event_t *e)
 {
     (void)e;
-    wireguard_manager_clear();
-    if (s_fields[FIELD_ENDPOINT]) lv_textarea_set_text(s_fields[FIELD_ENDPOINT], "");
-    if (s_fields[FIELD_PORT]) lv_textarea_set_text(s_fields[FIELD_PORT], "51820");
-    if (s_fields[FIELD_PEER_KEY]) lv_textarea_set_text(s_fields[FIELD_PEER_KEY], "");
-    if (s_fields[FIELD_PRIVATE_KEY]) lv_textarea_set_text(s_fields[FIELD_PRIVATE_KEY], "");
-    if (s_fields[FIELD_LOCAL_IP]) lv_textarea_set_text(s_fields[FIELD_LOCAL_IP], "");
-    if (s_fields[FIELD_PEER_IP]) lv_textarea_set_text(s_fields[FIELD_PEER_IP], "");
-    if (s_fields[FIELD_KEEPALIVE]) lv_textarea_set_text(s_fields[FIELD_KEEPALIVE], "25");
-    refresh_public_key();
-    set_hint("已清除保存的配置", COLOR_TEXT_SUB);
+    close_io_dialog();
+}
+
+static void show_io_dialog(bool export_mode)
+{
+    lv_obj_t *box;
+    lv_obj_t *title;
+    lv_obj_t *row;
+    lv_obj_t *tf_btn;
+    lv_obj_t *usb_btn;
+    lv_obj_t *cancel;
+
+    close_io_dialog();
+    s_io_export = export_mode;
+    s_io = lv_obj_create(s_overlay);
+    lv_obj_set_size(s_io, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(s_io, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_io, LV_OPA_50, 0);
+    lv_obj_set_style_border_opa(s_io, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(s_io, 0, 0);
+    lv_obj_set_style_pad_all(s_io, 0, 0);
+    lv_obj_add_flag(s_io, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(s_io, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_io, on_io_cancel, LV_EVENT_CLICKED, NULL);
+
+    box = lv_obj_create(s_io);
+    lv_obj_set_width(box, 460);
+    lv_obj_set_height(box, LV_SIZE_CONTENT);
+    lv_obj_center(box);
+    lv_obj_set_style_bg_color(box, COLOR_PANEL, 0);
+    lv_obj_set_style_border_color(box, COLOR_BORDER, 0);
+    lv_obj_set_style_border_width(box, 1, 0);
+    lv_obj_set_style_radius(box, 16, 0);
+    lv_obj_set_style_pad_all(box, 16, 0);
+    lv_obj_set_style_pad_row(box, 12, 0);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
+
+    title = lv_label_create(box);
+    lv_label_set_text(title, TRS(export_mode ? "导出到 wireguard.json" : "从 wireguard.json 导入"));
+    lv_obj_set_style_text_font(title, &APP_FONT, 0);
+    lv_obj_set_style_text_color(title, COLOR_TEXT, 0);
+
+    row = lv_obj_create(box);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_height(row, 52);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+
+    tf_btn = make_button(row, "TF 卡", COLOR_PRIMARY, NULL);
+    usb_btn = make_button(row, "U 盘", COLOR_PRIMARY, NULL);
+    cancel = make_button(row, "取消", COLOR_MUTED, on_io_cancel);
+    lv_obj_set_width(tf_btn, 120);
+    lv_obj_set_width(usb_btn, 120);
+    lv_obj_set_width(cancel, 96);
+    lv_obj_add_event_cb(tf_btn, on_io_target, LV_EVENT_CLICKED, (void *)"/sdcard/wireguard.json");
+    lv_obj_add_event_cb(usb_btn, on_io_target, LV_EVENT_CLICKED, (void *)"/usb0/wireguard.json");
+}
+
+static void on_export(lv_event_t *e)
+{
+    (void)e;
+    show_io_dialog(true);
+}
+
+static void on_import(lv_event_t *e)
+{
+    (void)e;
+    show_io_dialog(false);
 }
 
 static void on_generate(lv_event_t *e)
@@ -287,6 +477,20 @@ static void on_generate(lv_event_t *e)
     memset(key, 0, sizeof(key));
     refresh_public_key();
     set_hint("已生成新的本机密钥，保存后才会写入", COLOR_TEXT_SUB);
+}
+
+static void on_generate_psk(lv_event_t *e)
+{
+    char key[WG_KEY_LEN];
+
+    (void)e;
+    if (wireguard_manager_generate_preshared_key(key, sizeof(key)) != ESP_OK) {
+        set_hint("生成预共享密钥失败", lv_color_hex(0xF87171));
+        return;
+    }
+    lv_textarea_set_text(s_fields[FIELD_PSK], key);
+    memset(key, 0, sizeof(key));
+    set_hint("已生成预共享密钥，保存后才会写入", COLOR_TEXT_SUB);
 }
 
 static void on_private_changed(lv_event_t *e)
@@ -436,7 +640,9 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text, lv_color_t bg, 
     lv_obj_set_style_text_font(label, &APP_FONT, 0);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_center(label);
-    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+    if (cb) {
+        lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+    }
     return btn;
 }
 
@@ -497,6 +703,7 @@ static void load_saved_profile(void)
     snprintf(port, sizeof(port), "%u", (unsigned)profile.port);
     lv_textarea_set_text(s_fields[FIELD_PORT], port);
     lv_textarea_set_text(s_fields[FIELD_PEER_KEY], profile.peer_public_key);
+    lv_textarea_set_text(s_fields[FIELD_PSK], profile.preshared_key);
     lv_textarea_set_text(s_fields[FIELD_PRIVATE_KEY], profile.private_key);
     lv_textarea_set_text(s_fields[FIELD_LOCAL_IP], profile.local_ip);
     lv_textarea_set_text(s_fields[FIELD_PEER_IP], profile.peer_ip);
@@ -512,10 +719,12 @@ void ui_wireguard_create(lv_obj_t *parent)
     lv_obj_t *title;
     lv_obj_t *close_btn;
     lv_obj_t *priv_row;
+    lv_obj_t *psk_row;
     lv_obj_t *pub_row;
     lv_obj_t *pub_title;
     lv_obj_t *gen_btn;
     lv_obj_t *actions;
+    lv_obj_t *file_actions;
     lv_coord_t panel_w;
     lv_coord_t panel_h;
     const char *key_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
@@ -601,6 +810,12 @@ void ui_wireguard_create(lv_obj_t *parent)
     s_fields[FIELD_PORT] = make_field(s_scroll, "端口", "0123456789", 5, true);
     s_fields[FIELD_PEER_KEY] = make_field(s_scroll, "对端公钥", key_chars, 44, true);
 
+    s_fields[FIELD_PSK] = make_field(s_scroll, "预共享密钥", key_chars, 44, true);
+    lv_textarea_set_placeholder_text(s_fields[FIELD_PSK], TRS("可留空"));
+    psk_row = lv_obj_get_parent(s_fields[FIELD_PSK]);
+    gen_btn = make_button(psk_row, "生成", COLOR_PRIMARY, on_generate_psk);
+    lv_obj_set_width(gen_btn, 96);
+
     s_fields[FIELD_PRIVATE_KEY] = make_field(s_scroll, "本机私钥", key_chars, 44, true);
     priv_row = lv_obj_get_parent(s_fields[FIELD_PRIVATE_KEY]);
     gen_btn = make_button(priv_row, "生成", COLOR_PRIMARY, on_generate);
@@ -644,9 +859,21 @@ void ui_wireguard_create(lv_obj_t *parent)
     lv_obj_set_flex_align(actions, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_set_width(make_button(actions, "清除", COLOR_DANGER, on_clear), 120);
-    lv_obj_set_width(make_button(actions, "断开", COLOR_MUTED, on_disconnect), 120);
-    lv_obj_set_width(make_button(actions, "保存并连接", COLOR_PRIMARY, on_save), 180);
+    file_actions = lv_obj_create(actions);
+    lv_obj_set_height(file_actions, 52);
+    lv_obj_set_flex_grow(file_actions, 1);
+    lv_obj_set_style_bg_opa(file_actions, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(file_actions, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(file_actions, 0, 0);
+    lv_obj_set_style_pad_column(file_actions, 12, 0);
+    lv_obj_set_flex_flow(file_actions, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(file_actions, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(file_actions, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_width(make_button(file_actions, "导入", COLOR_MUTED, on_import), 110);
+    lv_obj_set_width(make_button(file_actions, "导出", COLOR_MUTED, on_export), 110);
+    lv_obj_set_width(make_button(actions, "保存", COLOR_MUTED, on_save_only), 120);
+    s_link_btn = make_button(actions, "连接", COLOR_PRIMARY, on_link);
+    lv_obj_set_width(s_link_btn, 140);
 
     s_kb = lv_keyboard_create(s_overlay);
     lv_obj_set_width(s_kb, LV_PCT(100));

@@ -38,9 +38,9 @@ static bool config_backup_password_text_valid(const char *text)
 static const char *config_backup_security_hint(void)
 {
     if (config_migration_enabled()) {
-        return TRS("加密备份（支持跨设备迁移）：SSH/WiFi 密码只写入备份密码加密的数据，导入后会重新使用当前设备密钥保存。");
+        return TRS("加密备份（支持跨设备迁移）：SSH、WiFi 和 WireGuard 密钥只写入备份密码加密的数据，导入后会重新使用当前设备密钥保存。");
     }
-    return TRS("非加密备份：会导出本机密码密钥和加密后的 SSH/WiFi 密码，适合本机 0x0 全擦后恢复；备份文件请勿外传。");
+    return TRS("非加密备份：会导出本机密码密钥和加密后的 SSH、WiFi、WireGuard 配置，适合本机 0x0 全擦后恢复；备份文件请勿外传。");
 }
 
 static void set_config_backup_status_with_hint(const char *message, lv_color_t color)
@@ -72,7 +72,7 @@ static const char *config_password_default_hint(void)
     if (s_config_password_action == CONFIG_PASSWORD_ACTION_IMPORT) {
         return TRS("请输入加密备份的备份密码；密码错误时不会修改当前配置。");
     }
-    return TRS("请输入 4-64 位英文或数字；加密备份会使用该密码保护服务器和 WiFi 密码。");
+    return TRS("请输入 4-64 位英文或数字；加密备份会使用该密码保护服务器、WiFi 和 WireGuard 密钥。");
 }
 
 static void set_config_password_hint(const char *message, lv_color_t color)

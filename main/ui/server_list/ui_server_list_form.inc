@@ -538,6 +538,56 @@ static void on_icon_preview_click(lv_event_t *e)
     }
 }
 
+static void style_tunnel_button(lv_obj_t *btn, bool selected)
+{
+    lv_obj_t *label = btn ? lv_obj_get_child(btn, 0) : NULL;
+    lv_color_t bg = selected ? THEME_PRIMARY : THEME_BG_HOVER;
+    lv_color_t fg = selected ? lv_color_white() : THEME_TEXT_PRIMARY;
+
+    if (!btn) {
+        return;
+    }
+    lv_obj_set_style_bg_color(btn, bg, 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(btn, 0, 0);
+    lv_obj_set_style_radius(btn, 10, 0);
+    if (label) {
+        lv_obj_set_style_text_color(label, fg, 0);
+        lv_obj_set_style_text_font(label, &APP_FONT, 0);
+    }
+}
+
+static void select_server_tunnel(uint8_t tunnel)
+{
+    s_form.tunnel = tunnel == SERVER_TUNNEL_WG ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE;
+    style_tunnel_button(s_form.tunnel_none_btn, s_form.tunnel == SERVER_TUNNEL_NONE);
+    style_tunnel_button(s_form.tunnel_wg_btn, s_form.tunnel == SERVER_TUNNEL_WG);
+}
+
+static void on_tunnel_none(lv_event_t *e)
+{
+    (void)e;
+    select_server_tunnel(SERVER_TUNNEL_NONE);
+}
+
+static void on_tunnel_wg(lv_event_t *e)
+{
+    (void)e;
+    select_server_tunnel(SERVER_TUNNEL_WG);
+}
+
+static lv_obj_t *make_tunnel_button(lv_obj_t *parent, const char *text, lv_event_cb_t cb)
+{
+    lv_obj_t *btn = lv_button_create(parent);
+    lv_obj_t *label = lv_label_create(btn);
+
+    lv_obj_set_size(btn, 120, 48);
+    lv_label_set_text(label, TRS(text));
+    lv_obj_center(label);
+    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+    return btn;
+}
+
 static void on_form_cancel(lv_event_t *e)
 {
     (void)e;
@@ -559,6 +609,7 @@ static void on_form_save(lv_event_t *e)
     strlcpy(entry.auto_cmd, lv_textarea_get_text(s_form.cmd_ta), sizeof(entry.auto_cmd));
     entry.port = (uint16_t)atoi(lv_textarea_get_text(s_form.port_ta));
     entry.icon_id = s_selected_icon_id;
+    entry.tunnel = s_form.tunnel == SERVER_TUNNEL_WG ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE;
     if (entry.port == 0) {
         entry.port = 22;
     }
@@ -696,6 +747,48 @@ static void show_server_form(int edit_index)
     s_form.port_ta = create_form_field(field_port, "端口", "22", false, false);
 
     row = create_form_row(s_form.body);
+    {
+        lv_obj_t *tunnel_box = lv_obj_create(row);
+        lv_obj_t *tunnel_title;
+        lv_obj_t *tunnel_buttons;
+        lv_obj_t *tunnel_hint;
+
+        lv_obj_set_width(tunnel_box, LV_PCT(100));
+        lv_obj_set_height(tunnel_box, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_opa(tunnel_box, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(tunnel_box, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_all(tunnel_box, 0, 0);
+        lv_obj_set_style_pad_row(tunnel_box, 6, 0);
+        lv_obj_set_flex_flow(tunnel_box, LV_FLEX_FLOW_COLUMN);
+        lv_obj_clear_flag(tunnel_box, LV_OBJ_FLAG_SCROLLABLE);
+
+        tunnel_title = lv_label_create(tunnel_box);
+        lv_label_set_text(tunnel_title, TRS("隧道"));
+        lv_obj_set_style_text_font(tunnel_title, &APP_FONT, 0);
+        lv_obj_set_style_text_color(tunnel_title, THEME_TEXT_SECONDARY, 0);
+
+        tunnel_buttons = lv_obj_create(tunnel_box);
+        lv_obj_set_width(tunnel_buttons, LV_SIZE_CONTENT);
+        lv_obj_set_height(tunnel_buttons, 48);
+        lv_obj_set_style_bg_opa(tunnel_buttons, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(tunnel_buttons, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_all(tunnel_buttons, 0, 0);
+        lv_obj_set_style_pad_column(tunnel_buttons, 8, 0);
+        lv_obj_set_flex_flow(tunnel_buttons, LV_FLEX_FLOW_ROW);
+        lv_obj_clear_flag(tunnel_buttons, LV_OBJ_FLAG_SCROLLABLE);
+        s_form.tunnel_none_btn = make_tunnel_button(tunnel_buttons, "无", on_tunnel_none);
+        s_form.tunnel_wg_btn = make_tunnel_button(tunnel_buttons, "WG", on_tunnel_wg);
+
+        tunnel_hint = lv_label_create(tunnel_box);
+        lv_obj_set_width(tunnel_hint, LV_PCT(100));
+        lv_label_set_long_mode(tunnel_hint, LV_LABEL_LONG_WRAP);
+        lv_label_set_text(tunnel_hint, TRS("无：SSH 走 Wi-Fi。WG：只把这台服务器的 SSH 从隧道地址发出，其它流量仍走 Wi-Fi。域名仍由 Wi-Fi 解析，隧道内地址请直接填 IP。"));
+        lv_obj_set_style_text_font(tunnel_hint, &APP_FONT, 0);
+        lv_obj_set_style_text_color(tunnel_hint, THEME_TEXT_TERTIARY, 0);
+        select_server_tunnel(SERVER_TUNNEL_NONE);
+    }
+
+    row = create_form_row(s_form.body);
 
     field_user = lv_obj_create(row);
     lv_obj_set_flex_grow(field_user, 1);
@@ -831,6 +924,7 @@ static void show_server_form(int edit_index)
             lv_textarea_set_text(s_form.pass_ta, entry.password);
             lv_textarea_set_text(s_form.cmd_ta, entry.auto_cmd);
             icon_picker_apply_selection(entry.icon_id);
+            select_server_tunnel(entry.tunnel);
             reset_textarea_view(s_form.name_ta);
             reset_textarea_view(s_form.host_ta);
             reset_textarea_view(s_form.port_ta);
