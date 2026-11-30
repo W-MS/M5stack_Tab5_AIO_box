@@ -658,12 +658,13 @@ static esp_err_t webfm_portal_get_handler(httpd_req_t *req)
         "<title>M5stack Tab5在线控制面板</title><style>"
         ":root{--ink:#20324a;--muted:#6d7f96;--line:#d9e2ec;--accent:#2f6fed}"
         "*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at top left,#f8fbff,#e8eef6 42%,#dde7f2 100%);font-family:'Segoe UI','Microsoft YaHei',system-ui,sans-serif;color:var(--ink)}"
-        ".wrap{max-width:760px;width:100%;padding:24px}h1{text-align:center;font-size:32px;margin:0 0 8px;letter-spacing:0}.sub{text-align:center;color:var(--muted);margin:0 0 38px;font-size:16px}.cards{display:grid;grid-template-columns:1fr 1fr;gap:24px}"
+        ".wrap{max-width:1080px;width:100%;padding:24px}h1{text-align:center;font-size:32px;margin:0 0 8px;letter-spacing:0}.sub{text-align:center;color:var(--muted);margin:0 0 38px;font-size:16px}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}"
         ".card{background:rgba(255,255,255,.88);border:1px solid rgba(217,226,236,.9);border-radius:22px;padding:34px 28px;text-align:center;text-decoration:none;color:var(--ink);box-shadow:0 16px 48px rgba(40,72,112,.10);transition:transform .18s,box-shadow .18s}.card:hover{transform:translateY(-5px);box-shadow:0 24px 64px rgba(40,72,112,.18)}"
-        ".ci{width:64px;height:64px;margin:0 auto 20px;display:flex;align-items:center;justify-content:center;border-radius:18px}.ci svg{width:42px;height:42px}.ci.f{background:#eef4ff}.ci.s{background:#e8fcfa}.card h2{margin:0 0 8px;font-size:22px}.card p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}@media(max-width:560px){.cards{grid-template-columns:1fr}}"
+        ".ci{width:64px;height:64px;margin:0 auto 20px;display:flex;align-items:center;justify-content:center;border-radius:18px}.ci svg{width:42px;height:42px}.ci.f{background:#eef4ff}.ci.s{background:#e8fcfa}.ci.c{background:#fff6e8}.card h2{margin:0 0 8px;font-size:22px}.card p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}@media(max-width:800px){.cards{grid-template-columns:1fr}}"
         "</style></head><body><div class='wrap'><h1>M5stack Tab5在线控制面板</h1><p class='sub'>选择一个功能开始使用</p><div class='cards'>"
         "<a class='card' href='/webfm'><div class='ci f'><svg viewBox='0 0 48 48' fill='none'><path d='M32 6H22V42H32V6Z' fill='#FFE08A' stroke='#36527C' stroke-width='3' stroke-linejoin='round'/><path d='M42 6H32V42H42V6Z' fill='#FFE08A' stroke='#36527C' stroke-width='3' stroke-linejoin='round'/><path d='M10 6L18 7L14.5 42L6 41L10 6Z' fill='#FFE08A' stroke='#36527C' stroke-width='3' stroke-linejoin='round'/></svg></div><h2>文件管理</h2><p>浏览、上传、下载和管理存储器中的文件</p></a>"
         "<a class='card' href='/sysinfo'><div class='ci s'><svg viewBox='0 0 48 48' fill='none'><rect x='8' y='8' width='32' height='32' rx='5' fill='#B2F5EA' stroke='#36527C' stroke-width='3'/><path d='M24 16v8' stroke='#36527C' stroke-width='3' stroke-linecap='round'/><circle cx='24' cy='32' r='2.5' fill='#36527C'/></svg></div><h2>设备信息</h2><p>查看系统状态、网络、内存和 TF 卡信息</p></a>"
+        "<a class='card' href='/config'><div class='ci c'><svg viewBox='0 0 48 48' fill='none'><path d='M8 14h32M8 24h32M8 34h32' stroke='#36527C' stroke-width='3' stroke-linecap='round'/><circle cx='18' cy='14' r='4' fill='#F6C26B' stroke='#36527C' stroke-width='3'/><circle cx='30' cy='24' r='4' fill='#F6C26B' stroke='#36527C' stroke-width='3'/><circle cx='20' cy='34' r='4' fill='#F6C26B' stroke='#36527C' stroke-width='3'/></svg></div><h2>配置管理</h2><p>管理 WireGuard、已保存的 Wi-Fi 和 SSH 服务器</p></a>"
         "</div></div></body></html>";
 
     ESP_LOGI(TAG, "Web portal opened");
@@ -954,6 +955,7 @@ static esp_err_t webfm_dirtree_get_handler(httpd_req_t *req)
 }
 
 #include "web_file_manager_images.inc"
+#include "web_file_manager_config.inc"
 
 esp_err_t web_file_manager_start(void)
 {
@@ -972,8 +974,8 @@ esp_err_t web_file_manager_start(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    config.stack_size = 16384;
-    config.max_uri_handlers = 22;
+    config.stack_size = 20480;
+    config.max_uri_handlers = 26;
     config.max_uri_len = 2048;
     config.max_req_hdr_len = 2048;
     config.max_open_sockets = 5;
@@ -1009,6 +1011,9 @@ esp_err_t web_file_manager_start(void)
     const httpd_uri_t image = {.uri = "/webfm/image", .method = HTTP_GET, .handler = webfm_image_cached_get_handler, .user_ctx = NULL};
     const httpd_uri_t imglist = {.uri = "/webfm/imglist", .method = HTTP_GET, .handler = webfm_imglist_get_handler, .user_ctx = NULL};
     const httpd_uri_t imgview = {.uri = "/webfm/imgview", .method = HTTP_GET, .handler = webfm_imgview_get_handler, .user_ctx = NULL};
+    const httpd_uri_t config_page = {.uri = "/config", .method = HTTP_GET, .handler = webfm_config_page_handler, .user_ctx = NULL};
+    const httpd_uri_t config_get = {.uri = "/api/config", .method = HTTP_GET, .handler = webfm_config_get_handler, .user_ctx = NULL};
+    const httpd_uri_t config_post = {.uri = "/api/config", .method = HTTP_POST, .handler = webfm_config_post_handler, .user_ctx = NULL};
 
     if (httpd_register_uri_handler(s_httpd, &portal) != ESP_OK ||
         httpd_register_uri_handler(s_httpd, &favicon) != ESP_OK ||
@@ -1030,7 +1035,10 @@ esp_err_t web_file_manager_start(void)
         httpd_register_uri_handler(s_httpd, &dirtree) != ESP_OK ||
         httpd_register_uri_handler(s_httpd, &image) != ESP_OK ||
         httpd_register_uri_handler(s_httpd, &imglist) != ESP_OK ||
-        httpd_register_uri_handler(s_httpd, &imgview) != ESP_OK) {
+        httpd_register_uri_handler(s_httpd, &imgview) != ESP_OK ||
+        httpd_register_uri_handler(s_httpd, &config_page) != ESP_OK ||
+        httpd_register_uri_handler(s_httpd, &config_get) != ESP_OK ||
+        httpd_register_uri_handler(s_httpd, &config_post) != ESP_OK) {
         ESP_LOGE(TAG, "register handlers failed");
         web_file_manager_stop();
         return ESP_FAIL;

@@ -728,7 +728,7 @@ void ui_wireguard_create(lv_obj_t *parent)
     lv_coord_t panel_w;
     lv_coord_t panel_h;
     const char *key_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
-    const char *ip_chars = "0123456789.";
+    const char *ip_chars = "0123456789./";
 
     if (!parent) {
         parent = lv_scr_act();
@@ -844,8 +844,10 @@ void ui_wireguard_create(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_public, &APP_FONT, 0);
     lv_obj_set_style_text_color(s_public, COLOR_TEXT, 0);
 
-    s_fields[FIELD_LOCAL_IP] = make_field(s_scroll, "本机 IP", ip_chars, 15, true);
-    s_fields[FIELD_PEER_IP] = make_field(s_scroll, "对端 IP", ip_chars, 15, true);
+    s_fields[FIELD_LOCAL_IP] = make_field(s_scroll, "本机 IP", ip_chars, 18, true);
+    s_fields[FIELD_PEER_IP] = make_field(s_scroll, "对端 IP", ip_chars, 18, true);
+    lv_textarea_set_placeholder_text(s_fields[FIELD_LOCAL_IP], "10.0.0.1/24");
+    lv_textarea_set_placeholder_text(s_fields[FIELD_PEER_IP], "10.0.0.2");
     s_fields[FIELD_KEEPALIVE] = make_field(s_scroll, "心跳(秒)", "0123456789", 5, true);
 
     actions = lv_obj_create(s_panel);

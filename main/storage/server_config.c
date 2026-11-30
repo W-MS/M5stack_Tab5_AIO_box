@@ -5,7 +5,7 @@
  * NVS 布局：
  *   namespace: "srv_cfg"
  *   key "count"       : uint8_t  服务器数量
- *   key "srv_0" ~ "srv_9" : blob  encrypted_server_entry_t
+ *   key "srv_0" ~ "srv_9" : blob  encrypted_server_entry_v3_t
  */
 #include "server_config.h"
 #include "security/password_crypto.h"
@@ -17,14 +17,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(server_entry_t) == 324, "plaintext server blob size");
-_Static_assert(offsetof(server_entry_t, tunnel) == 323, "tunnel uses the old padding byte");
+_Static_assert(offsetof(server_entry_t, tunnel) == 323, "tunnel stays at the old plaintext end");
+_Static_assert(offsetof(server_entry_t, auth) == 324, "auth follows tunnel");
+_Static_assert(sizeof(server_entry_t) == 486, "server entry size");
 
 static const char *TAG = "server_cfg";
 static int s_count = 0;
 static const uint8_t SERVER_ICON_DEFAULT = 0;
 #define SERVER_STORE_MAGIC 0x53325632u /* S2V2 */
-#define SERVER_STORE_VERSION 3u
+#define SERVER_STORE_VERSION 4u
+#define SERVER_STORE_VERSION_V3 3u
 #define SERVER_STORE_VERSION_V2 2u
 
 typedef struct {
@@ -35,6 +37,19 @@ typedef struct {
     char     password[64];
     char     auto_cmd[128];
 } legacy_server_entry_t;
+
+typedef struct {
+    char name[32];
+    char host[64];
+    uint16_t port;
+    char username[32];
+    char password[64];
+    char auto_cmd[128];
+    uint8_t icon_id;
+    uint8_t tunnel;
+} server_entry_plain_v3_t;
+
+_Static_assert(sizeof(server_entry_plain_v3_t) == 324, "old plaintext server blob size");
 
 typedef struct {
     uint32_t magic;
@@ -60,7 +75,27 @@ typedef struct {
     char     username[32];
     char     auto_cmd[128];
     password_crypto_blob_t password;
+} encrypted_server_entry_v3_t;
+
+typedef struct {
+    uint32_t magic;
+    uint8_t version;
+    uint8_t icon_id;
+    uint16_t port;
+    uint8_t tunnel;
+    uint8_t auth;
+    uint8_t reserved[2];
+    char name[32];
+    char host[64];
+    char username[32];
+    char auto_cmd[128];
+    char key_path[SERVER_KEY_PATH_LEN];
+    password_crypto_blob_t password;
 } encrypted_server_entry_t;
+
+_Static_assert(sizeof(encrypted_server_entry_t) != sizeof(encrypted_server_entry_v3_t), "v4 blob must differ from v3");
+_Static_assert(sizeof(encrypted_server_entry_t) != sizeof(encrypted_server_entry_v2_t), "v4 blob must differ from v2");
+_Static_assert(4 + 1 + 1 + 2 + 1 + 1 + 32 + 64 + 32 + 128 + SERVER_KEY_PATH_LEN <= 512, "v4 password aad fits");
 
 /* ---- 内部工具 ---- */
 
@@ -72,6 +107,14 @@ static void make_key(int index, char *buf, size_t buf_len)
 static uint8_t normalize_tunnel(uint8_t tunnel)
 {
     return tunnel == SERVER_TUNNEL_WG ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE;
+}
+
+static uint8_t normalize_auth(uint8_t auth)
+{
+    if (auth == SERVER_AUTH_KEY || auth == SERVER_AUTH_KEY_PASSPHRASE) {
+        return auth;
+    }
+    return SERVER_AUTH_PASSWORD;
 }
 
 static void make_password_aad_v2(const encrypted_server_entry_v2_t *entry,
@@ -98,7 +141,7 @@ static void make_password_aad_v2(const encrypted_server_entry_v2_t *entry,
     *aad_len = off;
 }
 
-static void make_password_aad(const encrypted_server_entry_t *entry,
+static void make_password_aad(const encrypted_server_entry_v3_t *entry,
                               uint8_t *aad,
                               size_t *aad_len)
 {
@@ -124,41 +167,9 @@ static void make_password_aad(const encrypted_server_entry_t *entry,
     *aad_len = off;
 }
 
-static void fill_store_metadata(encrypted_server_entry_t *store, const server_entry_t *entry)
+static esp_err_t decrypt_entry(const encrypted_server_entry_v3_t *store, server_entry_t *out)
 {
-    memset(store, 0, sizeof(*store));
-    store->magic = SERVER_STORE_MAGIC;
-    store->version = SERVER_STORE_VERSION;
-    store->icon_id = entry->icon_id;
-    store->port = entry->port;
-    store->tunnel = normalize_tunnel(entry->tunnel);
-    strlcpy(store->name, entry->name, sizeof(store->name));
-    strlcpy(store->host, entry->host, sizeof(store->host));
-    strlcpy(store->username, entry->username, sizeof(store->username));
-    strlcpy(store->auto_cmd, entry->auto_cmd, sizeof(store->auto_cmd));
-}
-
-static esp_err_t encrypt_entry(const server_entry_t *entry, encrypted_server_entry_t *store)
-{
-    if (!entry || !store) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    fill_store_metadata(store, entry);
-    uint8_t aad[sizeof(store->magic) + sizeof(store->version) + sizeof(store->icon_id) +
-                sizeof(store->port) + sizeof(store->tunnel) + sizeof(store->name) +
-                sizeof(store->host) + sizeof(store->username) + sizeof(store->auto_cmd)] = {0};
-    size_t aad_len = 0;
-    make_password_aad(store, aad, &aad_len);
-    return password_crypto_encrypt((const uint8_t *)entry->password,
-                                   sizeof(entry->password),
-                                   aad,
-                                   aad_len,
-                                   &store->password);
-}
-
-static esp_err_t decrypt_entry(const encrypted_server_entry_t *store, server_entry_t *out)
-{
-    if (!store || !out || store->magic != SERVER_STORE_MAGIC || store->version != SERVER_STORE_VERSION) {
+    if (!store || !out || store->magic != SERVER_STORE_MAGIC || store->version != SERVER_STORE_VERSION_V3) {
         return ESP_ERR_INVALID_ARG;
     }
     memset(out, 0, sizeof(*out));
@@ -228,7 +239,7 @@ static void fill_public_v2(const encrypted_server_entry_v2_t *store, server_entr
     out->tunnel = SERVER_TUNNEL_NONE;
 }
 
-static void fill_public_v3(const encrypted_server_entry_t *store, server_entry_t *out)
+static void fill_public_v3(const encrypted_server_entry_v3_t *store, server_entry_t *out)
 {
     memset(out, 0, sizeof(*out));
     strlcpy(out->name, store->name, sizeof(out->name));
@@ -238,6 +249,99 @@ static void fill_public_v3(const encrypted_server_entry_t *store, server_entry_t
     strlcpy(out->auto_cmd, store->auto_cmd, sizeof(out->auto_cmd));
     out->icon_id = store->icon_id;
     out->tunnel = normalize_tunnel(store->tunnel);
+    out->auth = SERVER_AUTH_PASSWORD;
+}
+
+static void make_password_aad_v4(const encrypted_server_entry_t *entry, uint8_t *aad, size_t *aad_len)
+{
+    size_t off = 0;
+    memcpy(aad + off, &entry->magic, sizeof(entry->magic));
+    off += sizeof(entry->magic);
+    memcpy(aad + off, &entry->version, sizeof(entry->version));
+    off += sizeof(entry->version);
+    memcpy(aad + off, &entry->icon_id, sizeof(entry->icon_id));
+    off += sizeof(entry->icon_id);
+    memcpy(aad + off, &entry->port, sizeof(entry->port));
+    off += sizeof(entry->port);
+    memcpy(aad + off, &entry->tunnel, sizeof(entry->tunnel));
+    off += sizeof(entry->tunnel);
+    memcpy(aad + off, &entry->auth, sizeof(entry->auth));
+    off += sizeof(entry->auth);
+    memcpy(aad + off, entry->name, sizeof(entry->name));
+    off += sizeof(entry->name);
+    memcpy(aad + off, entry->host, sizeof(entry->host));
+    off += sizeof(entry->host);
+    memcpy(aad + off, entry->username, sizeof(entry->username));
+    off += sizeof(entry->username);
+    memcpy(aad + off, entry->auto_cmd, sizeof(entry->auto_cmd));
+    off += sizeof(entry->auto_cmd);
+    memcpy(aad + off, entry->key_path, sizeof(entry->key_path));
+    off += sizeof(entry->key_path);
+    *aad_len = off;
+}
+
+static esp_err_t encrypt_entry_v4(const server_entry_t *entry, encrypted_server_entry_t *store)
+{
+    uint8_t aad[512];
+    size_t aad_len = 0;
+
+    if (!entry || !store) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(store, 0, sizeof(*store));
+    store->magic = SERVER_STORE_MAGIC;
+    store->version = SERVER_STORE_VERSION;
+    store->icon_id = entry->icon_id;
+    store->port = entry->port;
+    store->tunnel = normalize_tunnel(entry->tunnel);
+    store->auth = normalize_auth(entry->auth);
+    strlcpy(store->name, entry->name, sizeof(store->name));
+    strlcpy(store->host, entry->host, sizeof(store->host));
+    strlcpy(store->username, entry->username, sizeof(store->username));
+    strlcpy(store->auto_cmd, entry->auto_cmd, sizeof(store->auto_cmd));
+    if (store->auth != SERVER_AUTH_PASSWORD) {
+        strlcpy(store->key_path, entry->key_path, sizeof(store->key_path));
+    }
+    make_password_aad_v4(store, aad, &aad_len);
+    return password_crypto_encrypt((const uint8_t *)entry->password,
+                                   sizeof(entry->password),
+                                   aad,
+                                   aad_len,
+                                   &store->password);
+}
+
+static void fill_public_v4(const encrypted_server_entry_t *store, server_entry_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    strlcpy(out->name, store->name, sizeof(out->name));
+    strlcpy(out->host, store->host, sizeof(out->host));
+    out->port = store->port;
+    strlcpy(out->username, store->username, sizeof(out->username));
+    strlcpy(out->auto_cmd, store->auto_cmd, sizeof(out->auto_cmd));
+    out->icon_id = store->icon_id;
+    out->tunnel = normalize_tunnel(store->tunnel);
+    out->auth = normalize_auth(store->auth);
+    if (out->auth != SERVER_AUTH_PASSWORD) {
+        strlcpy(out->key_path, store->key_path, sizeof(out->key_path));
+    }
+}
+
+static esp_err_t decrypt_entry_v4(const encrypted_server_entry_t *store, server_entry_t *out)
+{
+    uint8_t aad[512];
+    size_t aad_len = 0;
+    esp_err_t err;
+
+    if (!store || !out || store->magic != SERVER_STORE_MAGIC || store->version != SERVER_STORE_VERSION) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    fill_public_v4(store, out);
+    make_password_aad_v4(store, aad, &aad_len);
+    err = password_crypto_decrypt(&store->password, aad, aad_len, (uint8_t *)out->password, sizeof(out->password));
+    if (err != ESP_OK) {
+        mbedtls_platform_zeroize(out, sizeof(*out));
+    }
+    return err;
 }
 
 static esp_err_t server_config_save_blob(int index, const server_entry_t *entry)
@@ -247,7 +351,7 @@ static esp_err_t server_config_save_blob(int index, const server_entry_t *entry)
         return ESP_ERR_NO_MEM;
     }
 
-    esp_err_t err = encrypt_entry(entry, store);
+    esp_err_t err = encrypt_entry_v4(entry, store);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "encrypt server %d failed: %s", index, esp_err_to_name(err));
         mbedtls_platform_zeroize(store, sizeof(*store));
@@ -348,6 +452,24 @@ esp_err_t server_config_load_public(int index, server_entry_t *out)
         err = nvs_get_blob(h, key, store, &sz);
         nvs_close(h);
         if (err == ESP_OK && store->magic == SERVER_STORE_MAGIC && store->version == SERVER_STORE_VERSION) {
+            fill_public_v4(store, out);
+            mbedtls_platform_zeroize(store, sizeof(*store));
+            free(store);
+            return ESP_OK;
+        }
+        mbedtls_platform_zeroize(store, sizeof(*store));
+        free(store);
+        return err == ESP_OK ? ESP_ERR_INVALID_VERSION : err;
+    }
+    if (sz == sizeof(encrypted_server_entry_v3_t)) {
+        encrypted_server_entry_v3_t *store = calloc(1, sizeof(*store));
+        if (!store) {
+            nvs_close(h);
+            return ESP_ERR_NO_MEM;
+        }
+        err = nvs_get_blob(h, key, store, &sz);
+        nvs_close(h);
+        if (err == ESP_OK && store->magic == SERVER_STORE_MAGIC && store->version == SERVER_STORE_VERSION_V3) {
             fill_public_v3(store, out);
             mbedtls_platform_zeroize(store, sizeof(*store));
             free(store);
@@ -405,9 +527,30 @@ esp_err_t server_config_load(int index, server_entry_t *out)
         err = nvs_get_blob(h, key, store, &sz);
         nvs_close(h);
         if (err == ESP_OK && store->magic == SERVER_STORE_MAGIC && store->version == SERVER_STORE_VERSION) {
-            err = decrypt_entry(store, out);
+            err = decrypt_entry_v4(store, out);
             if (err == ESP_OK && store->password.key_source != (uint8_t)password_crypto_key_source()) {
                 migrate_plaintext_entry_if_needed(index, out, "rekeyed");
+            }
+            mbedtls_platform_zeroize(store, sizeof(*store));
+            free(store);
+            return err;
+        }
+        mbedtls_platform_zeroize(store, sizeof(*store));
+        free(store);
+        return err == ESP_OK ? ESP_ERR_INVALID_VERSION : err;
+    }
+    if (err == ESP_OK && sz == sizeof(encrypted_server_entry_v3_t)) {
+        encrypted_server_entry_v3_t *store = calloc(1, sizeof(*store));
+        if (!store) {
+            nvs_close(h);
+            return ESP_ERR_NO_MEM;
+        }
+        err = nvs_get_blob(h, key, store, &sz);
+        nvs_close(h);
+        if (err == ESP_OK && store->magic == SERVER_STORE_MAGIC && store->version == SERVER_STORE_VERSION_V3) {
+            err = decrypt_entry(store, out);
+            if (err == ESP_OK) {
+                migrate_plaintext_entry_if_needed(index, out, "auth");
             }
             mbedtls_platform_zeroize(store, sizeof(*store));
             free(store);
@@ -442,15 +585,16 @@ esp_err_t server_config_load(int index, server_entry_t *out)
     }
 
     if (err == ESP_ERR_NVS_INVALID_LENGTH || err == ESP_OK) {
-        server_entry_t plain = {0};
-        sz = sizeof(plain);
-        err = nvs_get_blob(h, key, &plain, &sz);
-        if (err == ESP_OK && sz == sizeof(plain)) {
+        server_entry_plain_v3_t plain = {0};
+        size_t plain_sz = sizeof(plain);
+        err = nvs_get_blob(h, key, &plain, &plain_sz);
+        if (err == ESP_OK && plain_sz == sizeof(plain)) {
             nvs_close(h);
-            memcpy(out, &plain, sizeof(*out));
+            memset(out, 0, sizeof(*out));
+            memcpy(out, &plain, sizeof(plain));
             out->tunnel = normalize_tunnel(out->tunnel);
-            plain.tunnel = out->tunnel;
-            migrate_plaintext_entry_if_needed(index, &plain, "plain");
+            out->auth = SERVER_AUTH_PASSWORD;
+            migrate_plaintext_entry_if_needed(index, out, "plain");
             mbedtls_platform_zeroize(&plain, sizeof(plain));
             return ESP_OK;
         }

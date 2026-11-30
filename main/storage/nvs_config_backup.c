@@ -409,6 +409,11 @@ static esp_err_t apply_migration_servers(const cJSON *payload, int *out_count)
         if (entry.tunnel != SERVER_TUNNEL_WG) {
             entry.tunnel = SERVER_TUNNEL_NONE;
         }
+        entry.auth = (uint8_t)json_int_or_default(item, "auth", SERVER_AUTH_PASSWORD);
+        if (entry.auth != SERVER_AUTH_KEY && entry.auth != SERVER_AUTH_KEY_PASSPHRASE) {
+            entry.auth = SERVER_AUTH_PASSWORD;
+        }
+        strlcpy(entry.key_path, json_string_or_empty(item, "key_path"), sizeof(entry.key_path));
 
         if (!entry.host[0] || !entry.username[0]) {
             mbedtls_platform_zeroize(&entry, sizeof(entry));
@@ -581,6 +586,8 @@ static esp_err_t add_migration_payload(cJSON *root, const char *backup_password)
         cJSON_AddStringToObject(item, "auto_cmd", entry.auto_cmd);
         cJSON_AddNumberToObject(item, "icon_id", entry.icon_id);
         cJSON_AddNumberToObject(item, "tunnel", entry.tunnel);
+        cJSON_AddNumberToObject(item, "auth", entry.auth);
+        cJSON_AddStringToObject(item, "key_path", entry.key_path);
         cJSON_AddItemToArray(servers, item);
         mbedtls_platform_zeroize(&entry, sizeof(entry));
     }

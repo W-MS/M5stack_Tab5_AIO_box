@@ -15,7 +15,7 @@ extern "C" {
 
 #define WG_ENDPOINT_LEN 96
 #define WG_KEY_LEN      48
-#define WG_IP_LEN       16
+#define WG_IP_LEN       20
 
 typedef enum {
     WG_STATE_UNCONFIGURED = 0,
@@ -83,6 +83,9 @@ void wireguard_manager_get_status(wg_status_t *out);
 void wireguard_manager_format_heartbeat(const wg_status_t *status, char *buf, size_t len);
 
 bool wireguard_manager_valid_ipv4(const char *text);
+
+/** Accepts a.b.c.d or a.b.c.d/prefix. prefix is 0-32 and defaults to 32. */
+bool wireguard_manager_split_ipv4(const char *text, char *address, size_t address_len, int *prefix);
 bool wireguard_manager_valid_key(const char *text);
 
 #ifdef __cplusplus
