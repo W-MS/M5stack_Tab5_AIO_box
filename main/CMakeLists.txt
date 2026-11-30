@@ -40,6 +40,7 @@ idf_component_register(
         "hw/tab5_keyboard.c"
         "wifi_manager.c"
         "ai/ai_chat.c"
+        "ai/ai_markdown.c"
         "wireguard_manager.c"
         "ssh/ssh_client.c"
         "terminal/ansi_parser.c"

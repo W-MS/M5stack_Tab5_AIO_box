@@ -20,6 +20,7 @@
 #include "storage/server_config.h"
 #include "storage/tf_card.h"
 #include "ai/ai_chat.h"
+#include "ai/ai_markdown.h"
 #include "wifi_manager.h"
 #include "wireguard_manager.h"
 #include "esp_http_client.h"
