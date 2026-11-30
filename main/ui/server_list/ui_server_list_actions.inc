@@ -224,15 +224,153 @@ static void show_card_actions(int index)
     lv_obj_add_event_cb(btn_cancel, on_action_cancel, LV_EVENT_CLICKED, NULL);
 }
 
+static lv_obj_t *s_wg_wait_overlay;
+static lv_obj_t *s_wg_wait_label;
+static lv_timer_t *s_wg_wait_timer;
+static int s_wg_wait_index = -1;
+static int s_wg_wait_slot = -1;
+static int s_wg_wait_ticks;
+
+static void close_wg_wait_dialog(void)
+{
+    if (s_wg_wait_timer) {
+        lv_timer_del(s_wg_wait_timer);
+        s_wg_wait_timer = NULL;
+    }
+    if (s_wg_wait_overlay) {
+        lv_obj_del(s_wg_wait_overlay);
+        s_wg_wait_overlay = NULL;
+    }
+    s_wg_wait_label = NULL;
+    s_wg_wait_index = -1;
+    s_wg_wait_slot = -1;
+}
+
+static void wg_wait_timer_cb(lv_timer_t *timer)
+{
+    wg_status_t status;
+    server_entry_t entry;
+    int index;
+    int slot;
+
+    (void)timer;
+    s_wg_wait_ticks++;
+    wireguard_manager_get_status(&status);
+    slot = s_wg_wait_slot;
+    if (status.slot == slot && status.state == WG_STATE_UP && status.peer_up) {
+        index = s_wg_wait_index;
+        close_wg_wait_dialog();
+        if (server_config_load(index, &entry) == ESP_OK) {
+            ui_terminal_open(&entry);
+        }
+        return;
+    }
+    if (status.state == WG_STATE_FAILED || s_wg_wait_ticks >= 90) {
+        if (s_wg_wait_label) {
+            lv_label_set_text(s_wg_wait_label, TRS(status.state == WG_STATE_FAILED ? "连接失败" : "连接超时"));
+        }
+        if (s_wg_wait_timer) {
+            lv_timer_del(s_wg_wait_timer);
+            s_wg_wait_timer = NULL;
+        }
+    }
+}
+
+static void on_wg_wait_close(lv_event_t *event)
+{
+    (void)event;
+    close_wg_wait_dialog();
+}
+
+static void on_wg_wait_retry(lv_event_t *event)
+{
+    (void)event;
+    if (wireguard_manager_connect_slot(s_wg_wait_slot) != ESP_OK) {
+        if (s_wg_wait_label) {
+            lv_label_set_text(s_wg_wait_label, TRS("连接失败"));
+        }
+        return;
+    }
+    s_wg_wait_ticks = 0;
+    if (s_wg_wait_label) {
+        lv_label_set_text(s_wg_wait_label, TRS("正在连接"));
+    }
+    if (!s_wg_wait_timer) {
+        s_wg_wait_timer = lv_timer_create(wg_wait_timer_cb, 500, NULL);
+    }
+}
+
+static void show_wg_wait_dialog(int index, int slot)
+{
+    lv_obj_t *panel;
+    lv_obj_t *title;
+    lv_obj_t *row;
+    lv_obj_t *retry;
+    lv_obj_t *close_btn;
+    char heading[32];
+
+    close_wg_wait_dialog();
+    s_wg_wait_index = index;
+    s_wg_wait_slot = slot;
+    s_wg_wait_overlay = create_modal_overlay(on_wg_wait_close);
+    panel = create_modal_panel(s_wg_wait_overlay, 460, 230);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(panel, 10, 0);
+    title = lv_label_create(panel);
+    snprintf(heading, sizeof(heading), "wg%d 未连接", slot);
+    lv_label_set_text(title, heading);
+    lv_obj_set_style_text_font(title, &APP_FONT, 0);
+    lv_obj_set_style_text_color(title, THEME_TEXT_PRIMARY, 0);
+    s_wg_wait_label = lv_label_create(panel);
+    lv_label_set_text(s_wg_wait_label, TRS("连接这个隧道后再打开 SSH。"));
+    lv_obj_set_width(s_wg_wait_label, 400);
+    lv_label_set_long_mode(s_wg_wait_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(s_wg_wait_label, &APP_FONT, 0);
+    lv_obj_set_style_text_color(s_wg_wait_label, THEME_TEXT_SECONDARY, 0);
+    row = lv_obj_create(panel);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_height(row, 52);
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    retry = create_button(row, "连接并重试", &s_style_primary_btn, &s_style_primary_btn_pressed);
+    lv_obj_set_height(retry, 48);
+    lv_obj_set_flex_grow(retry, 1);
+    lv_obj_add_event_cb(retry, on_wg_wait_retry, LV_EVENT_CLICKED, NULL);
+    close_btn = create_button(row, "关闭", &s_style_secondary_btn, &s_style_secondary_btn_pressed);
+    lv_obj_set_height(close_btn, 48);
+    lv_obj_set_flex_grow(close_btn, 1);
+    lv_obj_add_event_cb(close_btn, on_wg_wait_close, LV_EVENT_CLICKED, NULL);
+}
+
 static void on_card_click(lv_event_t *e)
 {
     int index = (int)(intptr_t)lv_event_get_user_data(e);
     server_entry_t entry;
+    int slot;
+    wg_status_t status;
 
     if (server_config_load(index, &entry) != ESP_OK) {
         show_info_dialog("服务器配置无法解密",
                          "这条配置缺少原来的本机密码密钥。请使用新版本机备份重新导入，或长按删除后重建。");
         return;
+    }
+
+    slot = server_tunnel_wg_slot(entry.tunnel);
+    if (slot >= 0) {
+        wireguard_manager_get_status(&status);
+        if (!(status.slot == slot && status.state == WG_STATE_UP && status.peer_up)) {
+            if (!wireguard_manager_slot_configured(slot)) {
+                show_info_dialog("隧道未配置", "请先打开 WireGuard，填写对应的配置。");
+                return;
+            }
+            show_wg_wait_dialog(index, slot);
+            return;
+        }
     }
 
     ESP_LOGI(TAG, "Connecting to server[%d]: %s@%s:%u", index,

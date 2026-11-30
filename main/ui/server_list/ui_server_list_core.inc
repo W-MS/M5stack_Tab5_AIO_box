@@ -275,6 +275,10 @@ static void layout_main_screen(void)
     lv_obj_set_size(s_list_scroll, screen_w - (SIDE_MARGIN * 2), scroll_h);
     lv_obj_set_pos(s_list_scroll, SIDE_MARGIN, scroll_y);
     lv_obj_set_width(s_list_grid, LV_PCT(100));
+    if (s_ai_panel) {
+        lv_obj_set_size(s_ai_panel, screen_w - (SIDE_MARGIN * 2), scroll_h);
+        lv_obj_set_pos(s_ai_panel, SIDE_MARGIN, scroll_y);
+    }
 }
 
 static void update_summary_label(int count)
@@ -286,7 +290,7 @@ static void update_summary_label(int count)
     }
 
     if (count <= 0) {
-        snprintf(text, sizeof(text), TRS("点击右上角添加服务器"));
+        text[0] = '\0';
     } else {
         snprintf(text, sizeof(text), TRS("已保存 %d 台服务器"), count);
     }

@@ -19,11 +19,13 @@
 #include "settings/app_settings.h"
 #include "storage/server_config.h"
 #include "storage/tf_card.h"
+#include "ai/ai_chat.h"
 #include "wifi_manager.h"
 #include "wireguard_manager.h"
 #include "esp_http_client.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "mbedtls/platform_util.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <stdint.h>
@@ -94,8 +96,7 @@ typedef struct {
     lv_obj_t *pass_label;
     lv_obj_t *pass_box;
     lv_obj_t *cmd_ta;
-    lv_obj_t *tunnel_none_btn;
-    lv_obj_t *tunnel_wg_btn;
+    lv_obj_t *tunnel_dd;
     lv_obj_t *auth_password_btn;
     lv_obj_t *auth_key_btn;
     lv_obj_t *auth_enc_btn;
@@ -121,6 +122,12 @@ static lv_obj_t *s_wifi_label = NULL;
 static lv_obj_t *s_wg_chip = NULL;
 static lv_obj_t *s_wg_label = NULL;
 static lv_obj_t *s_summary_label = NULL;
+static lv_obj_t *s_add_button = NULL;
+static lv_obj_t *s_tab_ssh = NULL;
+static lv_obj_t *s_tab_ai = NULL;
+static lv_obj_t *s_ai_panel = NULL;
+static lv_obj_t *s_net_chip_row = NULL;
+static int s_home_tab = 0;
 static lv_obj_t *s_statusbar_bottom = NULL;
 static lv_obj_t *s_file_manager_button = NULL;
 static lv_obj_t *s_session_row = NULL;
@@ -298,6 +305,12 @@ static void close_action_overlay(void);
 static void close_delete_overlay(void);
 static void close_info_overlay(void);
 static void close_transient_overlays(void);
+static void close_ai_settings(void);
+static void close_wg_wait_dialog(void);
+static void show_ai_settings(void);
+static void ai_panel_create(void);
+static void apply_home_tab(int tab);
+static void on_home_tab(lv_event_t *event);
 static void show_server_form(int edit_index);
 static void show_card_actions(int index);
 static void show_delete_confirm(int index);
@@ -329,3 +342,4 @@ static void on_title_screensaver_click(lv_event_t *e)
 #include "server_list/ui_server_list_form.inc"
 #include "server_list/ui_server_list_actions.inc"
 #include "server_list/ui_server_list_main.inc"
+#include "server_list/ui_server_list_ai.inc"

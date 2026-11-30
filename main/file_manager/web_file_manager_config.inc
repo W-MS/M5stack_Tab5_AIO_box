@@ -1,5 +1,6 @@
 #include "cJSON.h"
 #include "mbedtls/platform_util.h"
+#include "ai/ai_chat.h"
 #include "storage/server_config.h"
 #include "ui/ui_server_list.h"
 #include "wireguard_manager.h"
@@ -245,29 +246,76 @@ static cJSON *webfm_config_snapshot(void)
 
     memset(&profile, 0, sizeof(profile));
     memset(&status, 0, sizeof(status));
-    configured = wireguard_manager_get_profile(&profile) == ESP_OK;
     wireguard_manager_get_status(&status);
-    if (!configured) {
-        profile.port = 51820;
-        profile.keepalive_sec = 25;
-    }
+    configured = status.configured;
     cJSON_AddBoolToObject(wg, "configured", configured);
-    cJSON_AddStringToObject(wg, "state", webfm_wg_state_name(configured ? status.state : WG_STATE_UNCONFIGURED));
-    cJSON_AddBoolToObject(wg, "peer_up", status.peer_up);
-    cJSON_AddStringToObject(wg, "endpoint", profile.endpoint);
-    cJSON_AddNumberToObject(wg, "port", profile.port ? profile.port : 51820);
-    cJSON_AddStringToObject(wg, "peer_public_key", profile.peer_public_key);
-    cJSON_AddStringToObject(wg, "private_key", profile.private_key);
-    cJSON_AddStringToObject(wg, "preshared_key", profile.preshared_key);
-    cJSON_AddStringToObject(wg, "local_ip", profile.local_ip);
-    cJSON_AddStringToObject(wg, "peer_ip", profile.peer_ip);
-    cJSON_AddNumberToObject(wg, "keepalive_sec", profile.keepalive_sec);
-    cJSON_AddBoolToObject(wg, "auto_connect", profile.auto_connect);
-    cJSON_AddStringToObject(wg, "runtime_ip", status.local_ip);
+    cJSON_AddStringToObject(wg, "state", webfm_wg_state_name(status.state));
+    cJSON_AddBoolToObject(wg, "peer_up", status.peer_up && status.slot >= 0);
+    cJSON_AddNumberToObject(wg, "active_slot", status.slot);
+    cJSON_AddStringToObject(wg, "runtime_ip", status.slot >= 0 ? status.local_ip : "");
     cJSON_AddNumberToObject(wg, "handshake_age_s", status.handshake_age_s);
     cJSON_AddNumberToObject(wg, "rx_age_s", status.rx_age_s);
     cJSON_AddNumberToObject(wg, "tx_age_s", status.tx_age_s);
-    webfm_zeroize(&profile, sizeof(profile));
+    {
+        cJSON *slots = cJSON_CreateArray();
+        if (!slots) {
+            webfm_zeroize_json(root);
+            cJSON_Delete(root);
+            return NULL;
+        }
+        cJSON_AddItemToObject(wg, "slots", slots);
+        for (i = 0; i < WG_SLOT_COUNT; ++i) {
+            cJSON *item = cJSON_CreateObject();
+            if (!item) {
+                webfm_zeroize(&profile, sizeof(profile));
+                webfm_zeroize_json(root);
+                cJSON_Delete(root);
+                return NULL;
+            }
+            if (wireguard_manager_get_slot((int)i, &profile) == ESP_OK) {
+                cJSON_AddBoolToObject(item, "configured", true);
+                cJSON_AddStringToObject(item, "endpoint", profile.endpoint);
+                cJSON_AddNumberToObject(item, "port", profile.port ? profile.port : 51820);
+                cJSON_AddStringToObject(item, "peer_public_key", profile.peer_public_key);
+                cJSON_AddStringToObject(item, "private_key", profile.private_key);
+                cJSON_AddStringToObject(item, "preshared_key", profile.preshared_key);
+                cJSON_AddStringToObject(item, "local_ip", profile.local_ip);
+                cJSON_AddStringToObject(item, "peer_ip", profile.peer_ip);
+                cJSON_AddNumberToObject(item, "keepalive_sec", profile.keepalive_sec);
+                cJSON_AddBoolToObject(item, "auto_connect", profile.auto_connect);
+            } else {
+                cJSON_AddBoolToObject(item, "configured", false);
+                cJSON_AddStringToObject(item, "endpoint", "");
+                cJSON_AddNumberToObject(item, "port", 51820);
+                cJSON_AddStringToObject(item, "peer_public_key", "");
+                cJSON_AddStringToObject(item, "private_key", "");
+                cJSON_AddStringToObject(item, "preshared_key", "");
+                cJSON_AddStringToObject(item, "local_ip", "");
+                cJSON_AddStringToObject(item, "peer_ip", "");
+                cJSON_AddNumberToObject(item, "keepalive_sec", 25);
+                cJSON_AddBoolToObject(item, "auto_connect", false);
+            }
+            cJSON_AddItemToArray(slots, item);
+            webfm_zeroize(&profile, sizeof(profile));
+        }
+    }
+    {
+        ai_settings_t ai_settings;
+        cJSON *ai = cJSON_CreateObject();
+        memset(&ai_settings, 0, sizeof(ai_settings));
+        if (!ai || ai_chat_get_settings(&ai_settings) != ESP_OK) {
+            mbedtls_platform_zeroize(&ai_settings, sizeof(ai_settings));
+            cJSON_Delete(ai);
+            webfm_zeroize_json(root);
+            cJSON_Delete(root);
+            return NULL;
+        }
+        cJSON_AddStringToObject(ai, "endpoint", ai_settings.endpoint);
+        cJSON_AddStringToObject(ai, "model", ai_settings.model);
+        cJSON_AddStringToObject(ai, "api_key", ai_settings.api_key);
+        cJSON_AddItemToObject(root, "ai", ai);
+        mbedtls_platform_zeroize(&ai_settings, sizeof(ai_settings));
+    }
 
     nets = calloc(WIFI_MAX_SAVED_NETWORKS, sizeof(*nets));
     if (!nets) {
@@ -326,7 +374,7 @@ static cJSON *webfm_config_snapshot(void)
         cJSON_AddStringToObject(item, "password", entry->password);
         cJSON_AddStringToObject(item, "auto_cmd", entry->auto_cmd);
         cJSON_AddNumberToObject(item, "icon_id", entry->icon_id);
-        cJSON_AddNumberToObject(item, "tunnel", entry->tunnel == SERVER_TUNNEL_WG ? 1 : 0);
+        cJSON_AddNumberToObject(item, "tunnel", server_tunnel_wg_slot(entry->tunnel) >= 0 ? entry->tunnel : 0);
         cJSON_AddNumberToObject(item, "auth", entry->auth);
         cJSON_AddStringToObject(item, "key_path", entry->key_path);
         cJSON_AddItemToArray(servers, item);
@@ -410,8 +458,10 @@ static esp_err_t webfm_config_apply(const cJSON *root, const char **code)
         wg_profile_t profile;
         int port = 51820;
         int keepalive = 25;
+        int slot = 0;
         bool port_set = false;
         bool keep_set = false;
+        bool slot_set = false;
         esp_err_t err;
 
         memset(&profile, 0, sizeof(profile));
@@ -423,7 +473,9 @@ static esp_err_t webfm_config_apply(const cJSON *root, const char **code)
             !webfm_json_copy(wg, "local_ip", profile.local_ip, sizeof(profile.local_ip)) ||
             !webfm_json_copy(wg, "peer_ip", profile.peer_ip, sizeof(profile.peer_ip)) ||
             !webfm_json_int(wg, "port", &port, &port_set) ||
-            !webfm_json_int(wg, "keepalive_sec", &keepalive, &keep_set)) {
+            !webfm_json_int(wg, "keepalive_sec", &keepalive, &keep_set) ||
+            !webfm_json_int(root, "slot", &slot, &slot_set) || !slot_set ||
+            slot < 0 || slot >= WG_SLOT_COUNT) {
             webfm_zeroize(&profile, sizeof(profile));
             return ESP_ERR_INVALID_ARG;
         }
@@ -438,7 +490,7 @@ static esp_err_t webfm_config_apply(const cJSON *root, const char **code)
         profile.port = (uint16_t)(port_set ? port : 51820);
         profile.keepalive_sec = (uint16_t)(keep_set ? keepalive : 25);
         profile.auto_connect = webfm_json_bool(wg, "auto_connect", false);
-        err = wireguard_manager_save(&profile, webfm_json_bool(root, "connect", false));
+        err = wireguard_manager_save_slot(slot, &profile, webfm_json_bool(root, "connect", false));
         webfm_zeroize(&profile, sizeof(profile));
         if (err != ESP_OK) {
             *code = webfm_config_err_code(err);
@@ -455,6 +507,28 @@ static esp_err_t webfm_config_apply(const cJSON *root, const char **code)
             return err;
         }
         webfm_request_home_refresh();
+        return ESP_OK;
+    }
+
+    if (strcmp(action, "ai_save") == 0) {
+        const cJSON *ai = webfm_json_item(root, "ai");
+        ai_settings_t settings;
+        esp_err_t err;
+
+        memset(&settings, 0, sizeof(settings));
+        if (!cJSON_IsObject(ai) ||
+            !webfm_json_copy(ai, "endpoint", settings.endpoint, sizeof(settings.endpoint)) ||
+            !webfm_json_copy(ai, "model", settings.model, sizeof(settings.model)) ||
+            !webfm_json_copy(ai, "api_key", settings.api_key, sizeof(settings.api_key))) {
+            mbedtls_platform_zeroize(&settings, sizeof(settings));
+            return ESP_ERR_INVALID_ARG;
+        }
+        err = ai_chat_save_settings(&settings);
+        mbedtls_platform_zeroize(&settings, sizeof(settings));
+        if (err != ESP_OK) {
+            *code = webfm_config_err_code(err);
+            return err;
+        }
         return ESP_OK;
     }
 
@@ -579,7 +653,7 @@ static esp_err_t webfm_config_apply(const cJSON *root, const char **code)
                 free(entry);
                 return ESP_ERR_INVALID_ARG;
             }
-            if (tunnel_set && tunnel != SERVER_TUNNEL_NONE && tunnel != SERVER_TUNNEL_WG) {
+            if (tunnel_set && (tunnel < SERVER_TUNNEL_NONE || tunnel > SERVER_WG_SLOT_COUNT)) {
                 webfm_zeroize(entry, sizeof(*entry));
                 free(entry);
                 return ESP_ERR_INVALID_ARG;
@@ -597,7 +671,7 @@ static esp_err_t webfm_config_apply(const cJSON *root, const char **code)
                 return ESP_ERR_INVALID_ARG;
             }
             entry->port = (uint16_t)(port_set ? port : 22);
-            entry->tunnel = (uint8_t)((tunnel_set && tunnel == SERVER_TUNNEL_WG) ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE);
+            entry->tunnel = (uint8_t)(tunnel_set ? tunnel : SERVER_TUNNEL_NONE);
             entry->auth = auth_set ? (uint8_t)auth : SERVER_AUTH_PASSWORD;
             if (!webfm_store_key_path(key_input, entry->key_path, sizeof(entry->key_path))) {
                 webfm_zeroize(key_input, sizeof(key_input));
@@ -704,7 +778,7 @@ static esp_err_t webfm_config_page_handler(httpd_req_t *req)
         ".msg.bad{color:var(--danger)}@media(max-width:720px){.row{grid-template-columns:1fr}}"
         "</style></head><body><div class='wrap'><div class='top'><a class='back' href='/'>返回</a><span id='refresh'></span></div>"
         "<h1>配置管理</h1><p class='note'>此页面会显示已保存的密码和密钥，请只在可信网络中打开。</p><p class='msg' id='msg'></p>"
-        "<div class='card' id='wg'></div><div class='card' id='wifi'></div><div class='card' id='servers'></div><div class='card' id='picker' style='display:none'></div></div>"
+        "<div class='card' id='wg'></div><div class='card' id='wifi'></div><div class='card' id='servers'></div><div class='card' id='ai'></div><div class='card' id='picker' style='display:none'></div></div>"
         "<script>"
         "const ERR={bad_request:'参数不正确',not_found:'找不到这项配置',full:'已达到保存数量上限',invalid:'配置不完整或格式不正确',need_password:'请重新填写密码',need_host:'请填写主机和用户名',need_ssid:'请填写 Wi-Fi 名称',bad_key_path:'密钥路径无效',too_large:'内容过大',failed:'操作失败'};"
         "let busy=false;"
@@ -719,9 +793,8 @@ static esp_err_t webfm_config_page_handler(httpd_req_t *req)
         "function wgLine(w){w=w||{};const names={unconfigured:'未配置',idle:'未连接',waiting_time:'等待时间同步',connecting:'正在握手',up:'已连接',failed:'连接失败'};let text=names[w.state]||'未配置';if(w.runtime_ip)text+=' · '+w.runtime_ip;if(w.peer_up&&Number(w.handshake_age_s)<4000000000)text+=' · '+'握手'+' '+w.handshake_age_s+' '+'秒前';return text;}"
         "async function readErr(r){try{const data=await r.json();return ERR[data.error]||'操作失败';}catch(e){return '操作失败';}}"
         "async function post(body,okText){if(busy)return;busy=true;try{say('正在保存');const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok){say(await readErr(r),true);return;}say(okText||'已保存配置');const g=await fetch('/api/config');if(g.ok)render(await g.json());}catch(e){say('操作失败',true);}finally{busy=false;}}"
-        "function renderWg(w){const root=document.getElementById('wg');root.replaceChildren();root.appendChild(el('h2',null,'WireGuard'));const status=el('p','status',wgLine(w));status.id='wg-status';root.appendChild(status);const endp=input('text',w.endpoint||'');const port=input('number',w.port||51820);const pub=secretInput(w.peer_public_key||'');const psk=secretInput(w.preshared_key||'');const priv=secretInput(w.private_key||'');const local=input('text',w.local_ip||'');local.placeholder='10.0.0.1/24';const peer=input('text',w.peer_ip||'');peer.placeholder='10.0.0.2';const keep=input('number',w.keepalive_sec==null?25:w.keepalive_sec);const row1=el('div','row');const left=el('div');const right=el('div');field(left,'端点',endp);field(right,'端口',port);row1.appendChild(left);row1.appendChild(right);root.appendChild(row1);field(root,'对端公钥',pub.wrap);field(root,'预共享密钥',psk.wrap);root.appendChild(el('p','note','留空表示不用预共享密钥'));field(root,'本机私钥',priv.wrap);const row2=el('div','row');const l2=el('div');const r2=el('div');field(l2,'本机地址',local);field(r2,'对端地址',peer);row2.appendChild(l2);row2.appendChild(r2);root.appendChild(row2);field(root,'心跳秒数',keep);const auto=check('自动连接',w.auto_connect);root.appendChild(auto.row);const actions=el('div','actions');const payload=connect=>({action:'wg_save',connect:!!connect,wg:{endpoint:endp.value,port:num(port,51820),peer_public_key:pub.inp.value,preshared_key:psk.inp.value,private_key:priv.inp.value,local_ip:local.value,peer_ip:peer.value,keepalive_sec:num(keep,25),auto_connect:auto.inp.checked}});actions.appendChild(button('保存',()=>post(payload(false),'已保存配置')));actions.appendChild(button('连接',()=>post(payload(true),'已发送连接')));actions.appendChild(button('断开',()=>post({action:'wg_disconnect'},'已断开隧道'),'danger'));root.appendChild(actions);}"
-        "function renderWifi(list){const root=document.getElementById('wifi');root.replaceChildren();root.appendChild(el('h2',null,'已保存的 Wi-Fi'));root.appendChild(el('p','note','把密码留空会保留原来的密码。'));(list||[]).forEach(item=>{const box=el('div','item');box.appendChild(el('p','status',item.ssid||''));const pass=secretInput(item.password||'');field(box,'密码',pass.wrap);const clear=check('清空后保存',false);box.appendChild(clear.row);const actions=el('div','actions');actions.appendChild(button('保存',()=>post({action:'wifi_save',wifi:{ssid:item.ssid,password:pass.inp.value,clear_password:clear.inp.checked}},'已保存配置')));actions.appendChild(button('连接此网络',()=>post({action:'wifi_connect',ssid:item.ssid},'已发送连接'),'ghost'));actions.appendChild(button('删除',()=>{if(!confirm('确定删除这个 Wi-Fi？'))return;post({action:'wifi_delete',ssid:item.ssid},'已保存配置');},'danger'));box.appendChild(actions);root.appendChild(box);});const add=el('div','item');const ssid=input('text','');const pass=secretInput('');field(add,'Wi-Fi 名称',ssid);field(add,'密码',pass.wrap);const actions=el('div','actions');actions.appendChild(button('添加网络',()=>post({action:'wifi_save',wifi:{ssid:ssid.value,password:pass.inp.value,clear_password:false}},'已保存配置')));add.appendChild(actions);root.appendChild(add);}"
-        "function tunnelSelect(value){const s=document.createElement('select');[['0','不走隧道'],['1','走 WireGuard']].forEach(pair=>{const o=document.createElement('option');o.value=pair[0];o.textContent=pair[1];if(String(value)===pair[0])o.selected=true;s.appendChild(o);});s.value=String(value==null?0:value);return s;}"
+        "function renderWg(w){const root=document.getElementById('wg');root.replaceChildren();root.appendChild(el('h2',null,'WireGuard'));const status=el('p','status',wgLine(w));status.id='wg-status';root.appendChild(status);const pick=document.createElement('select');let current=Number(w.edit_slot);if(!Number.isFinite(current)||current<0||current>7)current=0;for(let i=0;i<8;i++){const o=document.createElement('option');o.value=String(i);o.textContent='wg'+i;if(i===current)o.selected=true;pick.appendChild(o);}pick.value=String(current);field(root,'配置槽',pick);const slots=w.slots||[];const slot=slots[current]||{};const endp=input('text',slot.endpoint||'');const port=input('number',slot.port||51820);const pub=secretInput(slot.peer_public_key||'');const psk=secretInput(slot.preshared_key||'');const priv=secretInput(slot.private_key||'');const local=input('text',slot.local_ip||'');local.placeholder='10.0.0.1/24';const peer=input('text',slot.peer_ip||'');peer.placeholder='10.0.0.2';const keep=input('number',slot.keepalive_sec==null?25:slot.keepalive_sec);const row1=el('div','row');const left=el('div');const right=el('div');field(left,'端点',endp);field(right,'端口',port);row1.appendChild(left);row1.appendChild(right);root.appendChild(row1);field(root,'对端公钥',pub.wrap);field(root,'预共享密钥',psk.wrap);root.appendChild(el('p','note','留空表示不用预共享密钥'));field(root,'本机私钥',priv.wrap);const row2=el('div','row');const l2=el('div');const r2=el('div');field(l2,'本机地址',local);field(r2,'对端地址',peer);row2.appendChild(l2);row2.appendChild(r2);root.appendChild(row2);field(root,'心跳秒数',keep);const auto=check('自动连接',slot.auto_connect);root.appendChild(auto.row);const actions=el('div','actions');const payload=connect=>({action:'wg_save',slot:Number(pick.value),connect:!!connect,wg:{endpoint:endp.value,port:num(port,51820),peer_public_key:pub.inp.value,preshared_key:psk.inp.value,private_key:priv.inp.value,local_ip:local.value,peer_ip:peer.value,keepalive_sec:num(keep,25),auto_connect:auto.inp.checked}});actions.appendChild(button('保存',()=>post(payload(false),'已保存配置')));actions.appendChild(button('连接',()=>post(payload(true),'已发送连接')));actions.appendChild(button('断开',()=>post({action:'wg_disconnect'},'已断开隧道'),'danger'));root.appendChild(actions);pick.addEventListener('change',()=>{w.edit_slot=Number(pick.value);renderWg(w);});}function renderWifi(list){const root=document.getElementById('wifi');root.replaceChildren();root.appendChild(el('h2',null,'已保存的 Wi-Fi'));root.appendChild(el('p','note','把密码留空会保留原来的密码。'));(list||[]).forEach(item=>{const box=el('div','item');box.appendChild(el('p','status',item.ssid||''));const pass=secretInput(item.password||'');field(box,'密码',pass.wrap);const clear=check('清空后保存',false);box.appendChild(clear.row);const actions=el('div','actions');actions.appendChild(button('保存',()=>post({action:'wifi_save',wifi:{ssid:item.ssid,password:pass.inp.value,clear_password:clear.inp.checked}},'已保存配置')));actions.appendChild(button('连接此网络',()=>post({action:'wifi_connect',ssid:item.ssid},'已发送连接'),'ghost'));actions.appendChild(button('删除',()=>{if(!confirm('确定删除这个 Wi-Fi？'))return;post({action:'wifi_delete',ssid:item.ssid},'已保存配置');},'danger'));box.appendChild(actions);root.appendChild(box);});const add=el('div','item');const ssid=input('text','');const pass=secretInput('');field(add,'Wi-Fi 名称',ssid);field(add,'密码',pass.wrap);const actions=el('div','actions');actions.appendChild(button('添加网络',()=>post({action:'wifi_save',wifi:{ssid:ssid.value,password:pass.inp.value,clear_password:false}},'已保存配置')));add.appendChild(actions);root.appendChild(add);}"
+        "function tunnelSelect(value){const s=document.createElement('select');const pairs=[['0','无隧道']];for(let i=0;i<8;i++)pairs.push([String(i+1),'wg'+i]);pairs.forEach(pair=>{const o=document.createElement('option');o.value=pair[0];o.textContent=pair[1];if(String(value)===pair[0])o.selected=true;s.appendChild(o);});s.value=String(value==null?0:value);return s;}"
         "function authSelect(value){const s=document.createElement('select');[['0','密码'],['1','密钥'],['2','加密密钥']].forEach(pair=>{const o=document.createElement('option');o.value=pair[0];o.textContent=pair[1];if(String(value)===pair[0])o.selected=true;s.appendChild(o);});s.value=String(value==null?0:value);return s;}"
         "let pickTarget=null;let pickDir='';"
         "function pickKey(inp){pickTarget=inp;pickDir='';loadPick();}"
@@ -729,7 +802,7 @@ static esp_err_t webfm_config_page_handler(httpd_req_t *req)
         "function serverFields(item){const box=el('div','item');if(item&&item.broken)box.appendChild(el('p','status','找不到这项配置'));if(item&&item.password_ok===false)box.appendChild(el('p','status','密码无法读取，请重新填写。'));const name=input('text',item?item.name:'');const host=input('text',item?item.host:'');const port=input('number',item?item.port:22);const user=input('text',item?item.username:'');const auth=authSelect(item?item.auth:0);const keyPath=input('text',item?item.key_path:'');const pass=secretInput(item?item.password:'');const passLabel=el('label',null,'密码');const passBox=el('div');passBox.appendChild(passLabel);passBox.appendChild(pass.wrap);const keyBox=el('div');field(keyBox,'密钥文件',keyPath);keyBox.appendChild(button('选择密钥文件',()=>pickKey(keyPath),'ghost'));const cmd=document.createElement('textarea');cmd.value=item&&item.auto_cmd?item.auto_cmd:'';const tunnel=tunnelSelect(item?item.tunnel:0);const icon=input('number',item?item.icon_id:0);let clearRow=null;field(box,'名称',name);const row=el('div','row');const l=el('div');const r=el('div');field(l,'主机',host);field(r,'端口',port);row.appendChild(l);row.appendChild(r);box.appendChild(row);field(box,'用户名',user);field(box,'认证',auth);box.appendChild(keyBox);box.appendChild(passBox);if(item){const clear=check('清空后保存',false);clearRow=clear.row;box.appendChild(clear.row);box._clear=clear;}function syncAuth(){const mode=String(auth.value);keyBox.style.display=mode==='0'?'none':'';passBox.style.display=mode==='1'?'none':'';if(clearRow)clearRow.style.display=mode==='1'?'none':'';passLabel.textContent=mode==='2'?'密钥解密密码':'密码';}auth.addEventListener('change',syncAuth);syncAuth();field(box,'登录后命令',cmd);const row2=el('div','row');const l2=el('div');const r2=el('div');field(l2,'隧道',tunnel);field(r2,'图标编号',icon);row2.appendChild(l2);row2.appendChild(r2);box.appendChild(row2);box._f={name:name,host:host,port:port,user:user,pass:pass.inp,cmd:cmd,tunnel:tunnel,icon:icon,auth:auth,key:keyPath};return box;}"
         "function serverPayload(item,box,isNew){const f=box._f;return {action:'server_save',server:{index:isNew?-1:item.index,name:f.name.value,host:f.host.value,port:num(f.port,22),username:f.user.value,password:f.pass.value,auto_cmd:f.cmd.value,icon_id:num(f.icon,item?item.icon_id:0),tunnel:Number(f.tunnel.value)||0,auth:Number(f.auth.value)||0,key_path:f.key.value,clear_password:box._clear?box._clear.inp.checked:false}};}"
         "function renderServers(list){const root=document.getElementById('servers');root.replaceChildren();root.appendChild(el('h2',null,'SSH 服务器'));root.appendChild(el('p','note','把密码留空会保留原来的密码。'));(list||[]).forEach(item=>{const box=serverFields(item);const actions=el('div','actions');actions.appendChild(button('保存',()=>post(serverPayload(item,box,false),'已保存配置')));actions.appendChild(button('删除',()=>{if(!confirm('确定删除这台服务器？'))return;post({action:'server_delete',server:{index:item.index}},'已保存配置');},'danger'));box.appendChild(actions);root.appendChild(box);});const add=serverFields(null);const actions=el('div','actions');actions.appendChild(button('添加服务器',()=>post(serverPayload(null,add,true),'已保存配置')));add.appendChild(actions);root.appendChild(add);}"
-        "function render(data){data=data||{};renderWg(data.wg||{});renderWifi(data.wifi||[]);renderServers(data.servers||[]);}"
+        "function renderAi(ai){const root=document.getElementById('ai');if(!root)return;root.replaceChildren();root.appendChild(el('h2',null,'AI 对话'));root.appendChild(el('p','note','默认是 deepseek-flash，可以改成其他模型。'));const endpoint=input('text',ai&&ai.endpoint?ai.endpoint:'https://api.deepseek.com');const key=secretInput(ai&&ai.api_key?ai.api_key:'');const model=input('text',ai&&ai.model?ai.model:'deepseek-flash');field(root,'API 地址',endpoint);field(root,'API Key',key.wrap);field(root,'模型',model);const actions=el('div','actions');actions.appendChild(button('保存',()=>post({action:'ai_save',ai:{endpoint:endpoint.value,api_key:key.inp.value,model:model.value}},'已保存配置')));root.appendChild(actions);}function render(data){data=data||{};renderWg(data.wg||{});renderWifi(data.wifi||[]);renderServers(data.servers||[]);renderAi(data.ai||{});}"
         "async function load(clearMsg){if(busy)return;busy=true;try{if(clearMsg)say('正在读取配置');const r=await fetch('/api/config');if(!r.ok){say(await readErr(r),true);return;}render(await r.json());if(clearMsg)say('');}catch(e){say('操作失败',true);}finally{busy=false;}}"
         "function poll(){if(busy)return;fetch('/api/config').then(r=>r.ok?r.json():null).then(data=>{if(!data||busy)return;const s=document.getElementById('wg-status');if(s)s.textContent=wgLine(data.wg||{});}).catch(()=>{});}"
         "document.getElementById('refresh').appendChild(button('刷新',()=>load(true),'ghost'));load(true);const timer=setInterval(poll,3000);if(timer&&timer.unref)timer.unref();"

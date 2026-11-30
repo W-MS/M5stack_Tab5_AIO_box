@@ -106,7 +106,10 @@ static void make_key(int index, char *buf, size_t buf_len)
 
 static uint8_t normalize_tunnel(uint8_t tunnel)
 {
-    return tunnel == SERVER_TUNNEL_WG ? SERVER_TUNNEL_WG : SERVER_TUNNEL_NONE;
+    if (tunnel >= 1 && tunnel <= SERVER_WG_SLOT_COUNT) {
+        return tunnel;
+    }
+    return SERVER_TUNNEL_NONE;
 }
 
 static uint8_t normalize_auth(uint8_t auth)

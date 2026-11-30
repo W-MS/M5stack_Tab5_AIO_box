@@ -19,6 +19,16 @@ extern "C" {
 
 #define SERVER_TUNNEL_NONE 0
 #define SERVER_TUNNEL_WG   1
+#define SERVER_WG_SLOT_COUNT 8
+
+/** 0 is no tunnel. 1..8 select wg0..wg7. Legacy value 1 remains wg0. */
+static inline int server_tunnel_wg_slot(uint8_t tunnel)
+{
+    if (tunnel >= 1 && tunnel <= SERVER_WG_SLOT_COUNT) {
+        return (int)tunnel - 1;
+    }
+    return -1;
+}
 
 #define SERVER_AUTH_PASSWORD       0
 #define SERVER_AUTH_KEY            1
@@ -34,7 +44,7 @@ typedef struct {
     char     password[64];   /**< 登录密码，或加密私钥的解密密码 */
     char     auto_cmd[128];  /**< 连接后自动执行的命令（如 "btop"） */
     uint8_t  icon_id;        /**< UI icon index */
-    uint8_t  tunnel;         /**< SERVER_TUNNEL_NONE or SERVER_TUNNEL_WG */
+    uint8_t  tunnel;         /**< 0 none, or 1..8 for wg0..wg7 */
     uint8_t  auth;           /**< SERVER_AUTH_PASSWORD, KEY, or KEY_PASSPHRASE */
     char     key_path[SERVER_KEY_PATH_LEN]; /**< /sdcard or /usb0 private key */
 } server_entry_t;

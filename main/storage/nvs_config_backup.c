@@ -1,6 +1,7 @@
 #include "storage/nvs_config_backup.h"
 #include "storage/server_config.h"
 #include "security/password_crypto.h"
+#include "ai/ai_chat.h"
 #include "wifi_manager.h"
 #include "wireguard_manager.h"
 
@@ -406,7 +407,7 @@ static esp_err_t apply_migration_servers(const cJSON *payload, int *out_count)
         strlcpy(entry.auto_cmd, json_string_or_empty(item, "auto_cmd"), sizeof(entry.auto_cmd));
         entry.icon_id = (uint8_t)json_int_or_default(item, "icon_id", 0);
         entry.tunnel = (uint8_t)json_int_or_default(item, "tunnel", SERVER_TUNNEL_NONE);
-        if (entry.tunnel != SERVER_TUNNEL_WG) {
+        if (entry.tunnel < 1 || entry.tunnel > SERVER_WG_SLOT_COUNT) {
             entry.tunnel = SERVER_TUNNEL_NONE;
         }
         entry.auth = (uint8_t)json_int_or_default(item, "auth", SERVER_AUTH_PASSWORD);
@@ -470,10 +471,26 @@ static esp_err_t apply_migration_wifi(const cJSON *payload, int *out_count)
     return ESP_OK;
 }
 
+static void profile_from_json(const cJSON *item, wg_profile_t *profile)
+{
+    memset(profile, 0, sizeof(*profile));
+    strlcpy(profile->endpoint, json_string_or_empty(item, "endpoint"), sizeof(profile->endpoint));
+    profile->port = (uint16_t)json_int_or_default(item, "port", 51820);
+    strlcpy(profile->peer_public_key, json_string_or_empty(item, "peer_public_key"), sizeof(profile->peer_public_key));
+    strlcpy(profile->private_key, json_string_or_empty(item, "private_key"), sizeof(profile->private_key));
+    strlcpy(profile->preshared_key, json_string_or_empty(item, "preshared_key"), sizeof(profile->preshared_key));
+    strlcpy(profile->local_ip, json_string_or_empty(item, "local_ip"), sizeof(profile->local_ip));
+    strlcpy(profile->peer_ip, json_string_or_empty(item, "peer_ip"), sizeof(profile->peer_ip));
+    profile->keepalive_sec = (uint16_t)json_int_or_default(item, "keepalive_sec", 25);
+    profile->auto_connect = json_int_or_default(item, "auto_connect", 0) != 0;
+}
+
 static esp_err_t apply_migration_wireguard(const cJSON *payload, int *out_state)
 {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(payload, "wireguard");
-    wg_profile_t profile;
+    bool slotted = false;
+    esp_err_t err = ESP_OK;
+    int saved = 0;
 
     if (out_state) {
         *out_state = 0;
@@ -482,7 +499,8 @@ static esp_err_t apply_migration_wireguard(const cJSON *payload, int *out_state)
         return ESP_OK;
     }
     if (cJSON_IsNull(item)) {
-        esp_err_t err = wireguard_manager_clear();
+        (void)wireguard_manager_disconnect();
+        err = wireguard_manager_clear();
         if (err == ESP_OK && out_state) {
             *out_state = 2;
         }
@@ -491,23 +509,77 @@ static esp_err_t apply_migration_wireguard(const cJSON *payload, int *out_state)
     if (!cJSON_IsObject(item)) {
         return ESP_OK;
     }
+    for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+        char key[8];
+        snprintf(key, sizeof(key), "wg%d", i);
+        if (cJSON_GetObjectItemCaseSensitive(item, key)) {
+            slotted = true;
+            break;
+        }
+    }
 
     (void)wireguard_manager_disconnect();
-    memset(&profile, 0, sizeof(profile));
-    strlcpy(profile.endpoint, json_string_or_empty(item, "endpoint"), sizeof(profile.endpoint));
-    profile.port = (uint16_t)json_int_or_default(item, "port", 51820);
-    strlcpy(profile.peer_public_key, json_string_or_empty(item, "peer_public_key"), sizeof(profile.peer_public_key));
-    strlcpy(profile.private_key, json_string_or_empty(item, "private_key"), sizeof(profile.private_key));
-    strlcpy(profile.preshared_key, json_string_or_empty(item, "preshared_key"), sizeof(profile.preshared_key));
-    strlcpy(profile.local_ip, json_string_or_empty(item, "local_ip"), sizeof(profile.local_ip));
-    strlcpy(profile.peer_ip, json_string_or_empty(item, "peer_ip"), sizeof(profile.peer_ip));
-    profile.keepalive_sec = (uint16_t)json_int_or_default(item, "keepalive_sec", 25);
-    profile.auto_connect = json_int_or_default(item, "auto_connect", 0) != 0;
-    esp_err_t err = wireguard_manager_save(&profile, false);
-    mbedtls_platform_zeroize(&profile, sizeof(profile));
-    if (err == ESP_OK && out_state) {
-        *out_state = 1;
+    err = wireguard_manager_clear();
+    if (err != ESP_OK) {
+        return err;
     }
+    if (!slotted) {
+        wg_profile_t profile;
+        profile_from_json(item, &profile);
+        if (profile.endpoint[0]) {
+            err = wireguard_manager_save_slot(0, &profile, false);
+            saved = err == ESP_OK ? 1 : 0;
+        }
+        mbedtls_platform_zeroize(&profile, sizeof(profile));
+    } else {
+        for (int i = 0; i < WG_SLOT_COUNT && err == ESP_OK; ++i) {
+            char key[8];
+            const cJSON *child;
+            wg_profile_t profile;
+            snprintf(key, sizeof(key), "wg%d", i);
+            child = cJSON_GetObjectItemCaseSensitive(item, key);
+            if (!cJSON_IsObject(child)) {
+                continue;
+            }
+            profile_from_json(child, &profile);
+            if (!profile.endpoint[0]) {
+                mbedtls_platform_zeroize(&profile, sizeof(profile));
+                continue;
+            }
+            err = wireguard_manager_save_slot(i, &profile, false);
+            if (err == ESP_OK) {
+                saved++;
+            }
+            mbedtls_platform_zeroize(&profile, sizeof(profile));
+        }
+    }
+    if (err == ESP_OK && out_state) {
+        *out_state = saved > 0 ? 1 : 2;
+    }
+    return err;
+}
+
+static esp_err_t apply_migration_ai(const cJSON *payload)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(payload, "ai");
+    ai_settings_t settings;
+
+    if (!item) {
+        return ESP_OK;
+    }
+    if (cJSON_IsNull(item)) {
+        ai_chat_default_settings(&settings);
+        return ai_chat_save_settings(&settings);
+    }
+    if (!cJSON_IsObject(item)) {
+        return ESP_OK;
+    }
+    memset(&settings, 0, sizeof(settings));
+    strlcpy(settings.endpoint, json_string_or_empty(item, "endpoint"), sizeof(settings.endpoint));
+    strlcpy(settings.model, json_string_or_empty(item, "model"), sizeof(settings.model));
+    strlcpy(settings.api_key, json_string_or_empty(item, "api_key"), sizeof(settings.api_key));
+    esp_err_t err = ai_chat_save_settings(&settings);
+    mbedtls_platform_zeroize(&settings, sizeof(settings));
     return err;
 }
 
@@ -526,6 +598,9 @@ static esp_err_t apply_decoded_migration_payload(cJSON *payload, int *out_server
     }
     if (err == ESP_OK) {
         err = apply_migration_wireguard(payload, &wireguard_state);
+    }
+    if (err == ESP_OK) {
+        err = apply_migration_ai(payload);
     }
     if (err == ESP_OK) {
         if (out_servers) {
@@ -611,29 +686,63 @@ static esp_err_t add_migration_payload(cJSON *root, const char *backup_password)
     mbedtls_platform_zeroize(networks, sizeof(networks));
 
     {
-        wg_profile_t wg_profile;
-        memset(&wg_profile, 0, sizeof(wg_profile));
-        if (wireguard_manager_get_profile(&wg_profile) == ESP_OK) {
-            cJSON *wg = cJSON_CreateObject();
-            if (!wg) {
+        cJSON *wg = cJSON_CreateObject();
+        bool any_slot = false;
+        if (!wg) {
+            cJSON_Delete(payload);
+            return ESP_ERR_NO_MEM;
+        }
+        for (int i = 0; i < WG_SLOT_COUNT; ++i) {
+            char key[8];
+            wg_profile_t wg_profile;
+            snprintf(key, sizeof(key), "wg%d", i);
+            memset(&wg_profile, 0, sizeof(wg_profile));
+            if (wireguard_manager_get_slot(i, &wg_profile) != ESP_OK) {
+                cJSON_AddNullToObject(wg, key);
+                continue;
+            }
+            cJSON *item = cJSON_CreateObject();
+            if (!item) {
                 mbedtls_platform_zeroize(&wg_profile, sizeof(wg_profile));
+                cJSON_Delete(wg);
                 cJSON_Delete(payload);
                 return ESP_ERR_NO_MEM;
             }
-            cJSON_AddStringToObject(wg, "endpoint", wg_profile.endpoint);
-            cJSON_AddNumberToObject(wg, "port", wg_profile.port);
-            cJSON_AddStringToObject(wg, "peer_public_key", wg_profile.peer_public_key);
-            cJSON_AddStringToObject(wg, "private_key", wg_profile.private_key);
-            cJSON_AddStringToObject(wg, "preshared_key", wg_profile.preshared_key);
-            cJSON_AddStringToObject(wg, "local_ip", wg_profile.local_ip);
-            cJSON_AddStringToObject(wg, "peer_ip", wg_profile.peer_ip);
-            cJSON_AddNumberToObject(wg, "keepalive_sec", wg_profile.keepalive_sec);
-            cJSON_AddNumberToObject(wg, "auto_connect", wg_profile.auto_connect ? 1 : 0);
-            cJSON_AddItemToObject(payload, "wireguard", wg);
+            any_slot = true;
+            cJSON_AddStringToObject(item, "endpoint", wg_profile.endpoint);
+            cJSON_AddNumberToObject(item, "port", wg_profile.port);
+            cJSON_AddStringToObject(item, "peer_public_key", wg_profile.peer_public_key);
+            cJSON_AddStringToObject(item, "private_key", wg_profile.private_key);
+            cJSON_AddStringToObject(item, "preshared_key", wg_profile.preshared_key);
+            cJSON_AddStringToObject(item, "local_ip", wg_profile.local_ip);
+            cJSON_AddStringToObject(item, "peer_ip", wg_profile.peer_ip);
+            cJSON_AddNumberToObject(item, "keepalive_sec", wg_profile.keepalive_sec);
+            cJSON_AddNumberToObject(item, "auto_connect", wg_profile.auto_connect ? 1 : 0);
+            cJSON_AddItemToObject(wg, key, item);
             mbedtls_platform_zeroize(&wg_profile, sizeof(wg_profile));
+        }
+        if (any_slot) {
+            cJSON_AddItemToObject(payload, "wireguard", wg);
         } else {
+            cJSON_Delete(wg);
             cJSON_AddNullToObject(payload, "wireguard");
         }
+    }
+    {
+        ai_settings_t ai;
+        cJSON *item = cJSON_CreateObject();
+        memset(&ai, 0, sizeof(ai));
+        if (!item || ai_chat_get_settings(&ai) != ESP_OK) {
+            mbedtls_platform_zeroize(&ai, sizeof(ai));
+            cJSON_Delete(item);
+            cJSON_Delete(payload);
+            return ESP_ERR_NO_MEM;
+        }
+        cJSON_AddStringToObject(item, "endpoint", ai.endpoint);
+        cJSON_AddStringToObject(item, "model", ai.model);
+        cJSON_AddStringToObject(item, "api_key", ai.api_key);
+        cJSON_AddItemToObject(payload, "ai", item);
+        mbedtls_platform_zeroize(&ai, sizeof(ai));
     }
 
     int migration_server_count = cJSON_GetArraySize(servers);

@@ -61,6 +61,7 @@ The device can be used with the Tab5 touchscreen, an optional physical keyboard,
 - Image viewing, text file viewing, EXIF metadata display, and MP3/FLAC music playback
 - Online file manager over WiFi for browser-based file access
 - Web portal includes configuration management for WireGuard, saved Wi-Fi and SSH servers. WireGuard addresses accept a prefix such as `10.0.0.1/24`. SSH authentication can be a password, a key file, or an encrypted key
+- Eight WireGuard profiles, wg0 through wg7, with one active tunnel. Server tunnels are None or wg0 through wg7. The home screen adds AI chat. The endpoint, API key and model are stored in the system backup. The model defaults to `deepseek-flash` and can be changed
 
 ![File Manager](images/en_tab5_3.jpg)
 ![Picture View](images/en_tab5_7.jpg)
@@ -86,7 +87,8 @@ The device can be used with the Tab5 touchscreen, an optional physical keyboard,
 - `flash_at_0x0/tab5_full_flash.bin` is the full merged image and should be flashed from address `0x0`.
 - `flash_at_0x0/261130_wireguard.bin` is the full image with WireGuard. Its app version is `261130_wireguard`, and it is also flashed from `0x0`. The main app is at `0x20000`; the factory partition still holds the previous updater.
 - `flash_at_0x0/261130_wireguard2.bin` is the previous full image. Its app version is `261130_wireguard2`, flashed from `0x0`. It adds the pre-shared key, WireGuard in the settings backup, standalone import/export, and per-server WG tunnel selection. The main app is at `0x20000`; the factory partition still holds the previous updater.
-- `flash_at_0x0/261130_webcfg.bin` is the current full image. Its app version is `261130_webcfg`, flashed from `0x0`. It adds web configuration management, WireGuard prefixes such as 10.0.0.1/24, and SSH password, key, or encrypted-key authentication. The main app is at `0x20000`; the factory partition still holds the previous updater.
+- `flash_at_0x0/261130_webcfg.bin` is the previous full image. Its app version is `261130_webcfg`, flashed from `0x0`. It adds web configuration management, WireGuard prefixes such as 10.0.0.1/24, and SSH password, key, or encrypted-key authentication. The main app is at `0x20000`; the factory partition still holds the previous updater.
+- `flash_at_0x0/261130_wgai.bin` is the current full image. Its app version is `261130_wgai`, flashed from `0x0`. It adds eight WireGuard profiles, a server tunnel menu, and AI chat with an editable model. The main app is at `0x20000`; the factory partition still holds the previous updater.
 - `Partition_images/` contains the individual partition images and detailed esptool commands.
 - The current partition layout is compatible with [bmorcelli/Launcher](https://github.com/bmorcelli/Launcher): `main_app` is the first app partition at `0x20000`, so Launcher-style full-flash extraction selects the SSH client app.
 - When booted by Launcher, the firmware page can check update information, but direct in-app OTA installation is disabled. Please update through Launcher in that mode.
