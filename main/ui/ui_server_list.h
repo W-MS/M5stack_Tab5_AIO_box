@@ -23,6 +23,7 @@ void ui_server_list_refresh(void);
 
 void ui_server_list_show_power_detail(void);
 void ui_server_list_show_wifi_panel(void);
+void ui_server_list_show_wireguard_panel(void);
 
 #ifdef __cplusplus
 }

@@ -25,6 +25,7 @@
 #include "ui/ui_audio_background.h"
 #include "ui/ui_language_select.h"
 #include "wifi_manager.h"
+#include "wireguard_manager.h"
 #include "ui/ui_server_list.h"
 
 static const char *TAG = "main";
@@ -66,6 +67,7 @@ static void on_wifi_state_for_time_sync(wifi_state_t state, void *user_data)
     if (state == WIFI_STATE_CONNECTED) {
         time_sync_service_on_wifi_connected();
     }
+    wireguard_manager_on_wifi(state == WIFI_STATE_CONNECTED);
 }
 
 static void boot_background_task(void *arg)
@@ -90,6 +92,10 @@ static void boot_background_task(void *arg)
 
     wifi_manager_init();
     mem_diag_checkpoint("after wifi_manager_init");
+    if (wireguard_manager_init() != ESP_OK) {
+        ESP_LOGW(TAG, "WireGuard manager init failed");
+    }
+    mem_diag_checkpoint("after wireguard_manager_init");
     wifi_manager_set_cb(on_wifi_state_for_time_sync, NULL);
     mem_diag_checkpoint("after wifi callback set");
 

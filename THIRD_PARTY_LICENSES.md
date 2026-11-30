@@ -14,6 +14,7 @@ This repository contains the project's own source code plus vendored third-party
 | libssh_esp32 / libssh | local port | LGPL-2.1; some parts BSD-2-Clause | `components/libssh_esp32/COPYING`, `components/libssh_esp32/BSD` |
 | FatFs | R0.15 patch2 | FatFs license (BSD-style) | header of `components/fatfs/src/ff.c` |
 | esp_lcd_st7121 | local | Apache-2.0 | SPDX header in `components/esp_lcd_st7121/esp_lcd_st7121.c` |
+| esp_wireguard | 0.10.2 | BSD-3-Clause | `components/esp_wireguard/LICENSE` |
 
 `libssh_esp32` is distributed under the LGPL-2.1. The complete corresponding source is included in this repository, so the firmware can be rebuilt with a modified or relinked libssh. Some libssh files are under the BSD-2-Clause license; see `components/libssh_esp32/BSD`.
 

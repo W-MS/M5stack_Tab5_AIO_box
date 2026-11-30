@@ -14,6 +14,7 @@
 | libssh_esp32 / libssh | 本地移植 | LGPL-2.1；部分文件为 BSD-2-Clause | `components/libssh_esp32/COPYING`、`components/libssh_esp32/BSD` |
 | FatFs | R0.15 patch2 | FatFs 许可证（BSD 风格） | `components/fatfs/src/ff.c` 文件头 |
 | esp_lcd_st7121 | 本地 | Apache-2.0 | `components/esp_lcd_st7121/esp_lcd_st7121.c` 中的 SPDX 声明 |
+| esp_wireguard | 0.10.2 | BSD-3-Clause | `components/esp_wireguard/LICENSE` |
 
 `libssh_esp32` 以 LGPL-2.1 分发。本仓库包含完整的对应源码，因此可以用修改过或重新链接的 libssh 重新构建固件。部分 libssh 文件采用 BSD-2-Clause 许可证；见 `components/libssh_esp32/BSD`。
 

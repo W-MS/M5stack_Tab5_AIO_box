@@ -239,6 +239,18 @@ static void on_wifi_chip_click(lv_event_t *e)
     ui_server_list_show_wifi_panel();
 }
 
+static void on_wg_chip_click(lv_event_t *e)
+{
+    (void)e;
+    ui_server_list_show_wireguard_panel();
+}
+
+static void on_wg_ip_chip_click(lv_event_t *e)
+{
+    (void)e;
+    show_wg_info_dialog();
+}
+
 static void on_ipv4_chip_click(lv_event_t *e)
 {
     (void)e;
@@ -395,6 +407,11 @@ void ui_server_list_show_wifi_panel(void)
     ui_wifi_create(lv_scr_act());
 }
 
+void ui_server_list_show_wireguard_panel(void)
+{
+    ui_wireguard_create(lv_scr_act());
+}
+
 void ui_server_list_show_power_detail(void)
 {
     show_power_detail();
@@ -428,6 +445,35 @@ static void update_wifi_label(void)
 
     update_ip_chip(s_ipv4_chip, s_ipv4_label, "IPv4", wifi_manager_has_ipv4());
     update_ip_chip(s_ipv6_chip, s_ipv6_label, "IPv6", wifi_manager_has_ipv6_global());
+
+    if (s_wg_chip && s_wg_label) {
+        wg_status_t wg;
+        const char *wg_text = "WG 未连接";
+        lv_color_t wg_text_color = THEME_TEXT_SECONDARY;
+        lv_color_t wg_bg = THEME_BG_PANEL;
+        lv_color_t wg_border = THEME_BORDER_SECONDARY;
+
+        wireguard_manager_get_status(&wg);
+        if (wg.state == WG_STATE_UP) {
+            wg_text = "WG 已连接";
+            wg_text_color = THEME_SUCCESS_LIGHT;
+            wg_bg = THEME_SUCCESS_BG;
+            wg_border = THEME_SUCCESS;
+        } else if (wg.state == WG_STATE_CONNECTING || wg.state == WG_STATE_WAITING_TIME) {
+            wg_text = "WG 连接中";
+            wg_text_color = THEME_WARNING_LIGHT;
+            wg_bg = THEME_WARNING_BG;
+            wg_border = THEME_WARNING;
+        } else if (wg.state == WG_STATE_UNCONFIGURED) {
+            wg_text = "WG 未配置";
+        }
+        lv_label_set_text(s_wg_label, TRS(wg_text));
+        lv_obj_set_style_text_color(s_wg_label, wg_text_color, 0);
+        lv_obj_set_style_bg_color(s_wg_chip, wg_bg, 0);
+        lv_obj_set_style_border_color(s_wg_chip, wg_border, 0);
+        update_ip_chip(s_wg_ip_chip, s_wg_ip_label, "wg-ip", wg.peer_up);
+        update_wg_info_dialog();
+    }
 }
 
 static void wifi_status_timer_cb(lv_timer_t *t)
@@ -573,6 +619,24 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_add_event_cb(s_power_hotzone, on_power_chip_click, LV_EVENT_CLICKED, NULL);
     align_power_hotzone();
 
+    s_wg_chip = lv_obj_create(topbar);
+    lv_obj_null_on_delete(&s_wg_chip);
+    lv_obj_set_size(s_wg_chip, 176, 48);
+    apply_surface_style(s_wg_chip, THEME_BG_CARD, THEME_BORDER_SECONDARY, 14);
+    lv_obj_set_style_pad_all(s_wg_chip, 0, 0);
+    lv_obj_set_style_shadow_width(s_wg_chip, 0, 0);
+    lv_obj_clear_flag(s_wg_chip, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_wg_chip, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_wg_chip, on_wg_chip_click, LV_EVENT_CLICKED, NULL);
+
+    s_wg_label = lv_label_create(s_wg_chip);
+    lv_obj_null_on_delete(&s_wg_label);
+    lv_label_set_long_mode(s_wg_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_wg_label, 160);
+    lv_obj_set_style_text_font(s_wg_label, &APP_FONT, 0);
+    lv_obj_set_style_text_align(s_wg_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(s_wg_label);
+
     s_wifi_chip = lv_obj_create(topbar);
     lv_obj_null_on_delete(&s_wifi_chip);
     lv_obj_set_size(s_wifi_chip, 168, 48);
@@ -646,6 +710,11 @@ void ui_server_list_create(lv_obj_t *parent)
     lv_obj_null_on_delete(&s_ipv6_chip);
     lv_obj_add_flag(s_ipv6_chip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_ipv6_chip, on_ipv6_chip_click, LV_EVENT_CLICKED, NULL);
+    s_wg_ip_chip = create_status_chip(s_statusbar_bottom, "wg-ip", &s_wg_ip_label);
+    lv_obj_set_width(s_wg_ip_chip, 132);
+    lv_obj_null_on_delete(&s_wg_ip_chip);
+    lv_obj_add_flag(s_wg_ip_chip, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_wg_ip_chip, on_wg_ip_chip_click, LV_EVENT_CLICKED, NULL);
 
     s_list_scroll = lv_obj_create(s_root);
     lv_obj_null_on_delete(&s_list_scroll);

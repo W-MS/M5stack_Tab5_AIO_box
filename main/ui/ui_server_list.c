@@ -5,6 +5,7 @@
 #include "ui_server_list.h"
 #include "ui_terminal.h"
 #include "ui_wifi.h"
+#include "ui_wireguard.h"
 #include "ui_settings.h"
 #include "file_manager/ui_file_manager.h"
 #include "pinyin/pinyin_dict_custom.h"
@@ -19,6 +20,7 @@
 #include "storage/server_config.h"
 #include "storage/tf_card.h"
 #include "wifi_manager.h"
+#include "wireguard_manager.h"
 #include "esp_http_client.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -103,6 +105,8 @@ static lv_obj_t *s_list_scroll = NULL;
 static lv_obj_t *s_list_grid = NULL;
 static lv_obj_t *s_wifi_chip = NULL;
 static lv_obj_t *s_wifi_label = NULL;
+static lv_obj_t *s_wg_chip = NULL;
+static lv_obj_t *s_wg_label = NULL;
 static lv_obj_t *s_summary_label = NULL;
 static lv_obj_t *s_statusbar_bottom = NULL;
 static lv_obj_t *s_file_manager_button = NULL;
@@ -111,6 +115,11 @@ static lv_obj_t *s_ipv4_chip = NULL;
 static lv_obj_t *s_ipv4_label = NULL;
 static lv_obj_t *s_ipv6_chip = NULL;
 static lv_obj_t *s_ipv6_label = NULL;
+static lv_obj_t *s_wg_ip_chip = NULL;
+static lv_obj_t *s_wg_ip_label = NULL;
+static lv_obj_t *s_wg_local_label = NULL;
+static lv_obj_t *s_wg_peer_label = NULL;
+static lv_obj_t *s_wg_heartbeat_label = NULL;
 static lv_obj_t *s_power_chip = NULL;
 static lv_obj_t *s_power_hotzone = NULL;
 static lv_obj_t *s_power_body = NULL;
@@ -282,6 +291,8 @@ static void show_delete_confirm(int index);
 static void show_info_dialog(const char *title, const char *message);
 static void show_ipv4_info_dialog(void);
 static void show_ipv6_info_dialog(void);
+static void show_wg_info_dialog(void);
+static void update_wg_info_dialog(void);
 static lv_obj_t *create_net_info_row(lv_obj_t *parent, const char *text);
 static lv_obj_t *create_form_row(lv_obj_t *parent);
 static lv_obj_t *create_modal_overlay(lv_event_cb_t on_click);
