@@ -736,6 +736,58 @@ static void show_ipv4_info_dialog(void)
     }
 }
 
+static lv_obj_t *create_wg_info_line(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *label = lv_label_create(parent);
+
+    lv_obj_set_width(label, LV_PCT(100));
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(label, text ? text : "-");
+    lv_obj_set_style_text_font(label, &APP_FONT, 0);
+    lv_obj_set_style_text_color(label, THEME_TEXT_SECONDARY, 0);
+    return label;
+}
+
+static void update_wg_info_dialog(void)
+{
+    wg_status_t status;
+    char local_line[64];
+    char peer_line[64];
+    char heartbeat[160];
+
+    if (!s_wg_local_label && !s_wg_peer_label && !s_wg_heartbeat_label) {
+        return;
+    }
+    wireguard_manager_get_status(&status);
+    snprintf(local_line, sizeof(local_line), "本机 IP    %s",
+             status.local_ip[0] ? status.local_ip : "-");
+    snprintf(peer_line, sizeof(peer_line), "对端 IP    %s",
+             status.peer_ip[0] ? status.peer_ip : "-");
+    wireguard_manager_format_heartbeat(&status, heartbeat, sizeof(heartbeat));
+    if (s_wg_local_label) {
+        lv_label_set_text(s_wg_local_label, local_line);
+    }
+    if (s_wg_peer_label) {
+        lv_label_set_text(s_wg_peer_label, peer_line);
+    }
+    if (s_wg_heartbeat_label) {
+        lv_label_set_text(s_wg_heartbeat_label, heartbeat);
+    }
+}
+
+static void show_wg_info_dialog(void)
+{
+    lv_obj_t *body = show_net_info_dialog_base("WireGuard", NET_INFO_IPV6_PANEL_W, 4);
+
+    s_wg_local_label = create_wg_info_line(body, "本机 IP    -");
+    lv_obj_null_on_delete(&s_wg_local_label);
+    s_wg_peer_label = create_wg_info_line(body, "对端 IP    -");
+    lv_obj_null_on_delete(&s_wg_peer_label);
+    s_wg_heartbeat_label = create_wg_info_line(body, "-");
+    lv_obj_null_on_delete(&s_wg_heartbeat_label);
+    update_wg_info_dialog();
+}
+
 static void show_ipv6_info_dialog(void)
 {
     char addrs[WIFI_MAX_IPV6_ADDRS][WIFI_IPV6_TEXT_LEN];

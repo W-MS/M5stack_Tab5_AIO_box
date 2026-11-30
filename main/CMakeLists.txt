@@ -39,6 +39,7 @@ idf_component_register(
         "file_manager/web_file_manager.c"
         "hw/tab5_keyboard.c"
         "wifi_manager.c"
+        "wireguard_manager.c"
         "ssh/ssh_client.c"
         "terminal/ansi_parser.c"
         "terminal/term_renderer.c"
@@ -54,6 +55,7 @@ idf_component_register(
         "ui/ui_settings.c"
         "ui/ui_terminal.c"
         "ui/ui_wifi.c"
+        "ui/ui_wireguard.c"
     INCLUDE_DIRS
         "."
         "audio"
@@ -104,6 +106,7 @@ idf_component_register(
         usb_host_msc
         esp_tinyusb
         libssh_esp32
+        esp_wireguard
         ${app_adf_requires}
 )
 
